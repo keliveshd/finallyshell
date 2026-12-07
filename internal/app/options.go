@@ -34,6 +34,7 @@ const (
 	pageFileIcons  = "files/icons"
 	pageFileMenus  = "files/menus"
 	pageNetwork    = "network"
+	pageAI         = "ai"
 	pageSync       = "sync"
 )
 
@@ -107,6 +108,10 @@ var optionPages = []optionPage{
 	{
 		id: pageNetwork, title: locales.OptionsNetwork,
 		view: (*App).networkPage,
+	},
+	{
+		id: pageAI, title: locales.OptionsAI,
+		view: (*App).aiOptionsPage,
 	},
 	{
 		id: pageSync, title: locales.OptionsSync,

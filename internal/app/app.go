@@ -337,6 +337,9 @@ type App struct {
 
 	// The Commands tab's quick commands (quickcmds.go).
 	quickUI quickState
+
+	// The AI tab's chat (aipanel.go).
+	aiUI aiState
 }
 
 // New makes the app's state, with the hosts and settings saved on disk.
@@ -433,6 +436,7 @@ const (
 	tabProcesses
 	tabNetwork
 	tabCommands
+	tabAI
 )
 
 // bottomTab is a tab of the bottom panel: its label, and its page.
@@ -458,6 +462,7 @@ func (a *App) bottomTabs() []bottomTab {
 		tabProcesses: {locales.TabProcesses(), a.processPanel},
 		tabNetwork:   {locales.TabNetwork(), a.networkPanel},
 		tabCommands:  {locales.TabCommands(), a.quickPanel},
+		tabAI:        {locales.TabAI(), a.aiPanel},
 	}
 }
 

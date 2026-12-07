@@ -303,7 +303,45 @@ type Settings struct {
 	// GeoOnline looks up online (ip-api.com) the addresses ip2region
 	// leaves without a city or ISP, while locations are shown.
 	GeoOnline bool `json:"geoOnline,omitempty"`
+
+	// The AI page of the options, and the assistant they configure: the
+	// AI tab of the bottom panel, which answers in this app's own chat
+	// and, on the remote session it is opened beside, runs the commands
+	// it suggests. The API key is not here: it lives in the system's
+	// credential store.
+	//
+	// AIProvider is the provider the assistant chats with, as the id in
+	// the app's provider catalog ("openai", "anthropic", "google",
+	// "deepseek", …): "" for the catalog's first.
+	AIProvider string `json:"aiProvider,omitempty"`
+	// AIModel is the model to chat with, as the provider names it: ""
+	// for the provider's own default model.
+	AIModel string `json:"aiModel,omitempty"`
+	// AIBaseURL is the API's base URL, for a gateway, a proxy or a
+	// self-hosted server: "" for the provider's own.
+	AIBaseURL string `json:"aiBaseURL,omitempty"`
+	// AIPermission is what the assistant may do on the server:
+	// AIPermissionObserver answers only and runs nothing,
+	// AIPermissionConfirm asks before every command, and
+	// AIPermissionAuto runs them and asks only for the ones that look
+	// destructive. "" is the observer.
+	AIPermission string `json:"aiPermission,omitempty"`
+	// AIMaxTokens caps one reply in tokens: 0 for the provider's
+	// default.
+	AIMaxTokens int `json:"aiMaxTokens,omitempty"`
 }
+
+// The values Settings.AIPermission can have.
+const (
+	// AIPermissionObserver only lets the assistant answer: it suggests
+	// commands and runs none.
+	AIPermissionObserver = "observer"
+	// AIPermissionConfirm asks the user before running each command.
+	AIPermissionConfirm = "confirm"
+	// AIPermissionAuto runs commands, asking only for the destructive
+	// ones.
+	AIPermissionAuto = "auto"
+)
 
 // LeftPanelConnections is Settings.LeftPanelPage showing the
 // connections.

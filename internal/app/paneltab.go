@@ -267,7 +267,7 @@ func (a *App) panelCornerButtons(c *ui.Context, tab int) {
 
 // panelTabNames are the names of the tabs of the bottom panel, by their
 // constants, as a panel row shows them.
-var panelTabNames = [...]func() string{tabFiles: locales.TabFiles, tabTransfers: locales.TabTransfers, tabTunnels: locales.TabTunnels, tabProcesses: locales.TabProcesses, tabNetwork: locales.TabNetwork, tabCommands: locales.TabCommands}
+var panelTabNames = [...]func() string{tabFiles: locales.TabFiles, tabTransfers: locales.TabTransfers, tabTunnels: locales.TabTunnels, tabProcesses: locales.TabProcesses, tabNetwork: locales.TabNetwork, tabCommands: locales.TabCommands, tabAI: locales.TabAI}
 
 // panelTabName is the name of the panel row p: its tab's.
 func panelTabName(p *Session) string {

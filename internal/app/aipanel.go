@@ -1,0 +1,691 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"finallyshell/internal/ai"
+	"finallyshell/internal/config"
+	"finallyshell/internal/icons"
+	"finallyshell/internal/widgets"
+	"finallyshell/locales"
+)
+
+// The AI tab of the bottom panel (aipanel.go): a chat with a language
+// model that answers about the session it is opened beside and, as the
+// permission mode allows, runs the commands it suggests over that
+// session's connection. The conversation is kept in the config
+// directory (ai.Store), so it is there after a restart.
+//
+// The panel mirrors Netcatty's AI console: a header with the chat's
+// title and the New chat button, the scrolling transcript, a banner
+// asking about a command the agent wants to run, and the input line
+// with the permission mode and the Send button.
+
+// aiState is the AI tab's state.
+type aiState struct {
+	loaded   bool          // the sessions were read from disk
+	store    *ai.Store     // where they are kept
+	chat     *ai.Session   // the one shown
+	sessions []*ai.Session // all of them, newest first
+
+	input  string             // what the user is typing
+	scroll ui.ScrollState     // where the transcript is scrolled
+	busy   bool               // a request is running
+	cancel context.CancelFunc // stops it
+	stream string             // the reply as it streams in
+	live   *ai.Message        // the assistant message being streamed
+
+	// asking is the command the agent waits for an answer about, and
+	// answering the channel its goroutine waits on.
+	asking    string
+	answering chan bool
+
+	// shown is what the transcript shows: the saved messages, then the
+	// reply as it streams.
+	err      error  // why the last request failed
+	saveErr  error  // why the sessions could not be saved
+	notice   string // a one-line note for the user
+	lastTurn int
+}
+
+// panelMessages are the messages the transcript shows.
+func (q *aiState) panelMessages() []*ai.Message {
+	if q.chat == nil {
+		return nil
+	}
+	if q.live != nil {
+		return append(append([]*ai.Message(nil), q.chat.Messages...), q.live)
+	}
+	return q.chat.Messages
+}
+
+// aiLoading is the chat while the sessions are read.
+var aiLoading = sync.OnceValue(func() *ai.Session { return ai.StartSession() })
+
+// aiStore returns the store the chats are kept in, reading them the
+// first time it is asked for.
+func (a *App) aiStore() *ai.Store {
+	q := &a.aiUI
+	if q.store == nil {
+		q.store = ai.NewStore(config.Dir())
+	}
+	return q.store
+}
+
+// loadAI reads the chats from disk once, and picks the one shown: the
+// newest, or a fresh one when there is none.
+func (a *App) loadAI() {
+	if a.aiUI.loaded {
+		return
+	}
+	a.aiUI.loaded = true
+	sessions, err := a.aiStore().Load()
+	if err != nil {
+		a.aiUI.saveErr = err
+	}
+	a.aiUI.sessions = sessions
+	if len(sessions) > 0 {
+		a.aiUI.chat = sessions[0]
+	} else {
+		a.aiUI.chat = ai.StartSession()
+		a.aiUI.sessions = []*ai.Session{a.aiUI.chat}
+	}
+}
+
+// saveAI writes the chats to disk on a goroutine: the panel redraws
+// meanwhile and says so when it fails.
+func (a *App) saveAI() {
+	if a.aiUI.chat == nil {
+		return
+	}
+	sessions := append([]*ai.Session(nil), a.aiUI.sessions...)
+	store := a.aiStore()
+	a.plat.Post(func() {})
+	go func() {
+		err := store.Save(sessions)
+		a.post(func() {
+			a.aiUI.saveErr = err
+			a.redraw()
+		})
+	}()
+}
+
+// newAIChat shows an empty chat, keeping the one before in the list.
+func (a *App) newAIChat() {
+	a.stopAI()
+	chat := ai.StartSession()
+	a.aiUI.chat = chat
+	a.aiUI.sessions = append([]*ai.Session{chat}, a.aiUI.sessions...)
+	a.aiUI.input = ""
+	a.aiUI.err = nil
+	a.aiUI.notice = ""
+	a.aiUI.stream = ""
+	a.aiUI.live = nil
+	a.aiUI.scroll.Y = 0
+	a.saveAI()
+}
+
+// stopAI cancels the request in flight, if any, and lets the chat be
+// used again.
+func (a *App) stopAI() {
+	q := &a.aiUI
+	if q.cancel != nil {
+		q.cancel()
+		q.cancel = nil
+	}
+	q.busy = false
+	if q.answering != nil {
+		// A confirm still waiting is answered no: the command must not
+		// run once the request is cancelled.
+		select {
+		case q.answering <- false:
+			close(q.answering)
+		default:
+		}
+		q.answering = nil
+		q.asking = ""
+	}
+	q.live = nil
+	q.stream = ""
+}
+
+// aiSession is the session the assistant works on: the one the panel is
+// opened beside, as the other tabs' panels are, or the selected one.
+func (a *App) aiSession() *Session { return a.connSession() }
+
+// aiClient makes the provider's client from the settings, reading the
+// key from the credential store, then calls then with it on the UI
+// thread. It returns at once.
+func (a *App) aiClient(then func(client ai.Client, model string, err error)) {
+	p := ai.Get(ai.ProviderID(a.settings.AIProvider))
+	if p == nil {
+		p = &ai.Catalog[0]
+	}
+	model := a.settings.AIModel
+	if model == "" {
+		model = p.DefaultModel
+	}
+	base := a.settings.AIBaseURL
+	if base == "" {
+		base = p.BaseURL
+	}
+	style := p.Style
+	id := p.ID
+	a.secret(aiSecretKey(id), func(key string, ok bool) {
+		if !ok || strings.TrimSpace(key) == "" {
+			then(nil, model, errAINoKey{provider: p.Name})
+			return
+		}
+		var client ai.Client
+		switch style {
+		case ai.StyleAnthropic:
+			client = ai.NewAnthropicClient(base, key)
+		case ai.StyleGoogle:
+			client = ai.NewGoogleClient(base, key)
+		default:
+			client = ai.NewOpenAIClient(base, key)
+		}
+		then(client, model, nil)
+	})
+}
+
+// aiSecretKey is the credential store's key of p's API key.
+func aiSecretKey(p ai.ProviderID) string { return "ai/" + string(p) }
+
+// errAINoKey is the error of a chat with no API key.
+type errAINoKey struct{ provider string }
+
+func (e errAINoKey) Error() string { return locales.AIMissingKey() }
+
+// aiMode is the permission mode the settings have.
+func (a *App) aiMode() ai.PermissionMode {
+	m := ai.PermissionMode(a.settings.AIPermission)
+	if !m.Valid() {
+		return ai.ModeObserver
+	}
+	return m
+}
+
+// aiPrompt is the context the agent is given with the default
+// instructions: which host it is on, as the files it sees.
+func (a *App) aiPrompt() string {
+	s := a.aiSession()
+	if s == nil || s.isNewTab() {
+		return locales.AINoSession()
+	}
+	var b strings.Builder
+	if s.Host != nil {
+		fmt.Fprintf(&b, "Session: %s (%s@%s:%d)", s.Host.Title(), s.Host.User, s.Host.Addr, s.Host.Port)
+	} else if s.isLocal() {
+		b.WriteString("Session: the local terminal")
+	} else {
+		fmt.Fprintf(&b, "Session: %s", s.label())
+	}
+	if s.client == nil {
+		b.WriteString(" (disconnected: no command can run)")
+	}
+	return b.String()
+}
+
+// sendAI sends the input line to the assistant.
+func (a *App) sendAI() {
+	q := &a.aiUI
+	text := strings.TrimSpace(q.input)
+	if q.busy || text == "" {
+		return
+	}
+	if q.chat == nil {
+		q.chat = ai.StartSession()
+		q.sessions = append([]*ai.Session{q.chat}, q.sessions...)
+	}
+	q.input = ""
+	q.err = nil
+	q.stream = ""
+	q.live = &ai.Message{Role: ai.RoleAssistant, At: time.Now()}
+	q.busy = true
+	q.chat.Append(&ai.Message{Role: ai.RoleUser, Content: text, Done: true, At: time.Now()})
+	history := ai.Messages(q.chat)
+	// The user's message is in the history; the agent adds it again.
+	history = history[:len(history)-1]
+	a.saveAI()
+
+	chat := q.chat
+	ctx, cancel := context.WithCancel(context.Background())
+	q.cancel = cancel
+	mode := a.aiMode()
+	prompt := a.aiPrompt()
+
+	a.aiClient(func(client ai.Client, model string, err error) {
+		if err != nil {
+			q.busy = false
+			q.live = nil
+			q.err = err
+			a.redraw()
+			return
+		}
+		ag := &ai.Agent{
+			Client:      client,
+			Model:       model,
+			Mode:        mode,
+			Context:     prompt,
+			MaxTokens:   a.settings.AIMaxTokens,
+			Temperature: 0,
+		}
+		if s := a.aiSession(); s != nil {
+			client := s.client
+			ag.Runner = &ai.SSHRunner{Client: client}
+		}
+		ag.Confirm = func(cmd string) bool {
+			answer := make(chan bool, 1)
+			a.post(func() {
+				q.asking = cmd
+				q.answering = answer
+				a.redraw()
+			})
+			select {
+			case ok := <-answer:
+				return ok
+			case <-ctx.Done():
+				return false
+			}
+		}
+		ag.OnEvent = func(ev ai.Event) {
+			a.post(func() { a.aiEvent(chat, ev) })
+		}
+		msgs, runErr := ag.Run(ctx, history, text)
+		a.post(func() {
+			q.busy = false
+			q.cancel = nil
+			q.live = nil
+			q.stream = ""
+			if runErr != nil && !errors.Is(runErr, context.Canceled) {
+				q.err = runErr
+			}
+			ai.SetMessages(chat, msgs)
+			q.scroll.Y = math.MaxFloat32
+			a.saveAI()
+			a.redraw()
+		})
+	})
+}
+
+// aiEvent applies one step of a run to the chat.
+func (a *App) aiEvent(chat *ai.Session, ev ai.Event) {
+	q := &a.aiUI
+	if chat != q.chat {
+		return
+	}
+	switch ev.Kind {
+	case ai.EventDelta:
+		q.stream += ev.Delta
+		if q.live == nil {
+			q.live = &ai.Message{Role: ai.RoleAssistant, At: time.Now()}
+		}
+		q.live.Content = q.stream
+		q.scroll.Y = math.MaxFloat32
+	case ai.EventDone:
+		q.stream = ev.Text
+		q.lastTurn = ev.Turn
+		if q.live == nil {
+			q.live = &ai.Message{Role: ai.RoleAssistant, At: time.Now()}
+		}
+		q.live.Content = ev.Text
+		q.scroll.Y = math.MaxFloat32
+	case ai.EventToolStart:
+		q.stream = ""
+		q.live = nil
+		chat.Append(&ai.Message{Role: ai.RoleTool, Content: "$ " + ev.Cmd, Done: true, At: time.Now()})
+		q.scroll.Y = math.MaxFloat32
+	case ai.EventToolOutput:
+		if ev.Partial || len(chat.Messages) == 0 {
+			return
+		}
+		if last := chat.Last(); last != nil && last.Role == ai.RoleTool {
+			last.Content = ai.ToolOutput(strings.TrimPrefix(strings.SplitN(ev.Cmd, "\n", 2)[0], "$ "), ev.Output)
+		}
+	case ai.EventToolBlocked:
+		why := ev.Text
+		switch why {
+		case "observer":
+			why = locales.AIModeObserver()
+		case "declined":
+			why = locales.AICancel()
+		}
+		chat.Append(&ai.Message{Role: ai.RoleTool, Content: "$ " + ev.Cmd + "\n(" + why + ")", Done: true, At: time.Now()})
+	case ai.EventError:
+		q.err = errors.New(ev.Text)
+	}
+	a.redraw()
+}
+
+// answerAI answers the command the agent asked about.
+func (a *App) answerAI(run bool) {
+	q := &a.aiUI
+	if q.answering == nil {
+		return
+	}
+	ch := q.answering
+	q.answering = nil
+	q.asking = ""
+	ch <- run
+	a.redraw()
+}
+
+// aiPanel is the AI tab: the chat with the assistant.
+func (a *App) aiPanel(c *ui.Context) {
+	a.loadAI()
+	// The agent runs commands over a session's connection: a local
+	// terminal has none, as the Files and Processes tabs say.
+	if s := a.aiSession(); s == nil || s.isNewTab() || s.isLocal() {
+		localUnavailable(c)
+		return
+	}
+	q := &a.aiUI
+	ui.Column(c.Key("ai-panel")).Grow(1).MinHeight(0).Children(func() {
+		a.aiHeader(c)
+		if q.asking != "" {
+			a.aiConfirmBanner(c)
+		}
+		if q.err != nil || q.saveErr != nil {
+			a.aiErrorBanner(c)
+		}
+		a.aiTranscript(c)
+		a.aiComposer(c)
+	})
+}
+
+// aiHeader is the chat's title, the provider it uses and the New chat
+// button.
+func (a *App) aiHeader(c *ui.Context) {
+	q := &a.aiUI
+	p := ai.Get(ai.ProviderID(a.settings.AIProvider))
+	if p == nil {
+		p = &ai.Catalog[0]
+	}
+	model := a.settings.AIModel
+	if model == "" {
+		model = p.DefaultModel
+	}
+	ui.Row(c.Key("ai-header")).Gap(8).Padding(6, 8).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, icons.Get("bot")).FontSize(13).Shrink(0).TextColor(theme.Accent)
+		title := ""
+		if q.chat != nil {
+			title = q.chat.Title
+		}
+		if title == "" {
+			title = locales.TabAI()
+		}
+		ui.Text(c, title).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Bold()
+		ui.Text(c, p.Name+" · "+model).FontSize(11).TextColor(theme.TextMuted).SingleLine()
+		if q.busy {
+			ui.Spinner(c)
+		}
+		if widgets.IconButton(c, "plus", locales.AINewChat()).Size(22, 22).Clicked() {
+			a.newAIChat()
+		}
+	})
+}
+
+// aiConfirmBanner asks whether to run the command the agent suggests.
+func (a *App) aiConfirmBanner(c *ui.Context) {
+	q := &a.aiUI
+	ui.Row(c.Key("ai-confirm")).Gap(8).Padding(5, 8).AlignItems(ui.Center).Background(theme.Warning).Children(func() {
+		ui.Icon(c, icons.Get("triangle-alert")).FontSize(13).Shrink(0)
+		ui.Text(c, locales.AIConfirm()).FontSize(12).Shrink(0)
+		ui.Text(c, q.asking).Font("monospace").FontSize(11).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		if ui.PrimaryButton(c, locales.AIRun()).Clicked() {
+			a.answerAI(true)
+		}
+		if ui.Button(c, locales.AICancel()).Clicked() {
+			a.answerAI(false)
+		}
+	})
+}
+
+// aiErrorBanner says why the chat failed.
+func (a *App) aiErrorBanner(c *ui.Context) {
+	q := &a.aiUI
+	msg := ""
+	if q.err != nil {
+		msg = q.err.Error()
+	} else if q.saveErr != nil {
+		msg = q.saveErr.Error()
+	}
+	ui.Row(c.Key("ai-error")).Gap(8).Padding(4, 8).AlignItems(ui.Center).Background(theme.Danger).Children(func() {
+		ui.Icon(c, icons.Get("triangle-alert")).FontSize(13).Shrink(0)
+		ui.Text(c, msg).FontSize(11).Grow(1).MinWidth(0).MaxLines(2)
+		if widgets.IconButton(c, "x", locales.Close()).Size(20, 20).Clicked() {
+			q.err = nil
+			q.saveErr = nil
+		}
+	})
+}
+
+// aiTranscript is the conversation: the user's messages, the assistant's
+// replies and the commands it ran with their output.
+func (a *App) aiTranscript(c *ui.Context) {
+	q := &a.aiUI
+	msgs := q.panelMessages()
+	ui.Scroll(c).Grow(1).MinHeight(0).Padding(6, 8).Gap(6).TrackScroll(&q.scroll).Children(func() {
+		if len(msgs) == 0 {
+			a.aiEmpty(c)
+			return
+		}
+		for i, m := range msgs {
+			if m == nil || strings.TrimSpace(m.Content) == "" {
+				continue
+			}
+			a.aiMessage(c, i, m)
+		}
+		if q.busy && q.live == nil && q.stream == "" {
+			ui.Row(c.Key("ai-thinking")).Gap(6).Padding(2, 4).AlignItems(ui.Center).Children(func() {
+				ui.Spinner(c)
+				ui.Text(c, locales.AIThinking()).FontSize(11).TextColor(theme.TextMuted)
+			})
+		}
+	})
+}
+
+// aiEmpty is the transcript before the first message.
+func (a *App) aiEmpty(c *ui.Context) {
+	ui.Column(c.Key("ai-empty")).Gap(6).Padding(8, 4).Children(func() {
+		ui.Text(c, locales.AIHint()).FontSize(12).TextColor(theme.TextMuted)
+		p := ai.Get(ai.ProviderID(a.settings.AIProvider))
+		if p == nil {
+			p = &ai.Catalog[0]
+		}
+		ui.Text(c, fmt.Sprintf("%s · %s", p.Name, locales.AIModeObserver())).FontSize(11).TextColor(theme.TextMuted)
+	})
+}
+
+// aiMessage is one message: who said it, and what it says.
+func (a *App) aiMessage(c *ui.Context, i int, m *ai.Message) {
+	who, color := "", theme.TextMuted
+	switch m.Role {
+	case ai.RoleUser:
+		who, color = locales.AIYou(), theme.Accent
+	case ai.RoleAssistant:
+		who, color = locales.AIAssistant(), theme.Accent
+	case ai.RoleTool:
+		who, color = locales.AIToolOutput(), theme.TextMuted
+	}
+	ui.Column(c.Key(fmt.Sprintf("ai-msg-%d", i))).Gap(2).Children(func() {
+		if who != "" {
+			ui.Text(c, who).FontSize(10).Bold().TextColor(color).SingleLine()
+		}
+		text := ui.Text(c, m.Content).FontSize(12).Selectable()
+		switch m.Role {
+		case ai.RoleTool:
+			text = text.Font("monospace").FontSize(11).TextColor(theme.TextMuted).Background(theme.Background)
+		case ai.RoleUser:
+			text = text.Padding(4, 8).Radius(6).Background(theme.Surface)
+		}
+	})
+}
+
+// aiComposer is the input line, the mode and the Send and Stop
+// buttons.
+func (a *App) aiComposer(c *ui.Context) {
+	q := &a.aiUI
+	modes := []string{locales.AIModeObserver(), locales.AIModeConfirm(), locales.AIModeAuto()}
+	mode := max(slices.Index(modes, a.aiModeLabel()), 0)
+	ui.Row(c.Key("ai-composer")).Gap(6).Padding(6, 8).AlignItems(ui.Center).Children(func() {
+		if ui.Segmented(c, &mode, modes...).Changed() {
+			m := []string{config.AIPermissionObserver, config.AIPermissionConfirm, config.AIPermissionAuto}[mode]
+			a.changeSettings(func() { a.settings.AIPermission = m })
+		}
+		input := ui.TextInput(c, &q.input).Placeholder(locales.AIInputPlaceholder()).Grow(1).MinWidth(0)
+		if q.busy {
+			if ui.Button(c, locales.AICancel()).Clicked() {
+				a.stopAI()
+				a.redraw()
+			}
+			return
+		}
+		send := ui.PrimaryButton(c, locales.AISend()).Disabled(strings.TrimSpace(q.input) == "")
+		if send.Clicked() || input.Submitted() {
+			a.sendAI()
+		}
+	})
+}
+
+// aiModeLabel is the mode's label, for the segmented control.
+func (a *App) aiModeLabel() string {
+	switch a.aiMode() {
+	case ai.ModeConfirm:
+		return locales.AIModeConfirm()
+	case ai.ModeAuto:
+		return locales.AIModeAuto()
+	default:
+		return locales.AIModeObserver()
+	}
+}
+
+// aiOptionsPage is the AI page of the options: the provider, the model,
+// the base URL, the permission mode, the reply's token cap and the API
+// key.
+func (a *App) aiOptionsPage(c *ui.Context) {
+	s := &a.settings
+	ui.Fieldset(c, locales.OptionsAI(), func() {
+		ui.Field(c, locales.OptionAIProvider(), func() {
+			names := make([]string, len(ai.Catalog))
+			for i, p := range ai.Catalog {
+				names[i] = p.Name
+			}
+			cur := ai.Get(ai.ProviderID(s.AIProvider))
+			if cur == nil {
+				cur = &ai.Catalog[0]
+			}
+			chosen := cur.Name
+			if ui.Select(c, &chosen, names).Width(220).Changed() {
+				p := ai.Catalog[max(slices.Index(names, chosen), 0)]
+				a.changeSettings(func() {
+					s.AIProvider = string(p.ID)
+					// The model and the base URL default to the
+					// provider's: clear them so the new provider's
+					// apply.
+					s.AIModel = ""
+					s.AIBaseURL = ""
+				})
+			}
+		})
+		ui.Field(c, locales.OptionAIModel(), func() {
+			model := s.AIModel
+			p := ai.Get(ai.ProviderID(s.AIProvider))
+			placeholder := ""
+			if p != nil {
+				placeholder = p.DefaultModel
+			}
+			in := ui.TextInput(c, &model).Placeholder(placeholder).Width(320)
+			if in.Changed() {
+				a.changeSettings(func() { s.AIModel = strings.TrimSpace(model) })
+			}
+		})
+		ui.Field(c, locales.OptionAIBaseURL(), func() {
+			base := s.AIBaseURL
+			p := ai.Get(ai.ProviderID(s.AIProvider))
+			placeholder := ""
+			if p != nil {
+				placeholder = p.BaseURL
+			}
+			in := ui.TextInput(c, &base).Placeholder(placeholder).Width(320)
+			if in.Changed() {
+				a.changeSettings(func() { s.AIBaseURL = strings.TrimSpace(base) })
+			}
+		})
+		ui.Field(c, locales.OptionAIKey(), func() {
+			a.aiKeyField(c)
+		})
+		ui.Field(c, locales.OptionAIPermission(), func() {
+			modes := []ai.PermissionMode{ai.ModeObserver, ai.ModeConfirm, ai.ModeAuto}
+			labels := []string{locales.AIModeObserver(), locales.AIModeConfirm(), locales.AIModeAuto()}
+			cur := a.aiMode()
+			var on int
+			for i, m := range modes {
+				if m == cur {
+					on = i
+				}
+			}
+			picked := on
+			ui.RadioGroup(c, func() {
+				for i, l := range labels {
+					ui.Radio(c, &picked, i, l)
+				}
+			}).Row().Gap(16)
+			if picked != on {
+				m := string(modes[picked])
+				a.changeSettings(func() { s.AIPermission = m })
+			}
+		})
+		ui.Field(c, locales.OptionAIMaxTokens(), func() {
+			raw := ""
+			if s.AIMaxTokens > 0 {
+				raw = strconv.Itoa(s.AIMaxTokens)
+			}
+			in := ui.TextInput(c, &raw).Width(120)
+			if in.Changed() {
+				n, err := strconv.Atoi(strings.TrimSpace(raw))
+				if err == nil && n >= 0 {
+					a.changeSettings(func() { s.AIMaxTokens = n })
+				}
+			}
+		})
+		widgets.Muted(c, locales.OptionAINote()).FontSize(12)
+		widgets.Muted(c, locales.OptionAIKeyNote()).FontSize(12)
+	})
+}
+
+// aiKeyField is the API key: a password input showing whether a key is
+// kept, with a button to replace it. The key never passes through the
+// settings: it is kept in the system's credential store, under the
+// provider's own key.
+func (a *App) aiKeyField(c *ui.Context) {
+	p := ai.Get(ai.ProviderID(a.settings.AIProvider))
+	if p == nil {
+		p = &ai.Catalog[0]
+	}
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		if a.secretsUnavailable() {
+			ui.Text(c, locales.AINoSession()).FontSize(12).TextColor(theme.TextMuted)
+			return
+		}
+		value := ""
+		in := ui.TextInput(c, &value).Password().Width(320).Placeholder(locales.OptionAIKey())
+		if in.Submitted() || ui.PrimaryButton(c, locales.AIInputPlaceholder()).Clicked() {
+			key := strings.TrimSpace(value)
+			if key != "" {
+				a.setSecret(aiSecretKey(p.ID), key)
+			}
+		}
+	})
+}
