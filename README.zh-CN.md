@@ -164,6 +164,18 @@ locale 不是 UTF-8 的服务器也能用：终端可以转换 GBK、GB18030、B
 - 拖动面板之间的分隔条调整大小，下次启动还是这个大小。
 - 可选的多台电脑同步：连接和设置通过你自己的 GitHub gist、WebDAV 文件夹（坚果云、Nextcloud 等）或 S3 兼容存储（Cloudflare R2、Backblaze B2 等）同步，在本机用只有你知道的密码加密。不用注册账号，没有服务器，不用付费。
 
+### AI 助手
+
+底部面板的 **AI** 页签是一个终端代理：用自然语言提问，助手回答、在打开的会话上执行它给出的命令、读回输出，接着往下做，直到能告诉你查到了什么。
+
+- 内置十一家提供商：DeepSeek、OpenAI、Anthropic、Google Gemini、Kimi、智谱、豆包、通义千问、Ollama、OpenRouter，以及任何兼容 OpenAI 的接口。API 密钥存进凭据存储，不写进设置文件。
+- 输入框上方有三种权限模式。**仅回答**只讲解不动主机；**先确认**把每条命令放进横幅，由你点 Run 或 Cancel；**自动执行**直接跑，但破坏性命令仍会停下来等你确认。
+- `rm -rf /`、`mkfs`、`dd of=/dev/...`、fork 炸弹、`shutdown`、`reboot` 这类命令无论哪种模式都要先确认。
+- 会话存在 `hosts.json` 旁边的 `ai-sessions.json` 里；一个页签一段对话，新建对话另起一段。
+- 选项 › AI 里设置提供商、模型、本地或代理接口的 base URL、回复上限和密钥。
+
+这个页签属于某个会话：本地终端没有可操作的主机，会直接说明。
+
 每个功能的细节见 [docs/zh-CN/features.md](docs/zh-CN/features.md)，程序保存的文件见 [docs/zh-CN/configuration.md](docs/zh-CN/configuration.md)。
 
 ## 快捷键

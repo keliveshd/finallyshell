@@ -14,6 +14,7 @@ Finallyshell 把主机和设置存在普通的 JSON 文件里。密码从不写�
 - [同步](#同步)
 - [命令历史](#命令历史)
 - [quickcommands.json](#quickcommandsjson)
+- [ai-sessions.json](#ai-sessionsjson)
 - [commandeditor.txt](#commandeditortxt)
 - [updater.json](#updaterjson)
 - [mygo.json 里的 updates](#mygojson-里的-updates)
@@ -38,6 +39,7 @@ Finallyshell 把主机和设置存在普通的 JSON 文件里。密码从不写�
 | `hosts.before-sync.json` | 上次改动了它的同步之前的 `hosts.json`。 |
 | `history/<主机 ID>.txt` | 命令输入框按主机保存的历史，本地终端的历史是 `history/local.txt`（见[命令历史](#命令历史)）。 |
 | `quickcommands.json` | 命令页的快捷命令（见 [quickcommands.json](#quickcommandsjson)）。 |
+| `ai-sessions.json` | AI 页的对话（见 [ai-sessions.json](#ai-sessionsjson)）。 |
 | `quickcommands.json.broken-<日期-时间>` | 读不出来的 `quickcommands.json` 的副本。 |
 | `commandeditor.txt` | 命令页里命令编辑器的文本（见 [commandeditor.txt](#commandeditortxt)）。 |
 | `geo/` | IP 位置数据，只在你同意时下载：`ip2region_v4.xdb`、`ip2region_v6.xdb`，以及在线查询结果的缓存 `cache.json`（见 [IP 归属地](features.md#ip-归属地)）。 |
@@ -250,6 +252,12 @@ Finallyshell 把主机和设置存在普通的 JSON 文件里。密码从不写�
 - 程序不认识的键在保存时原样保留，更高的 `version` 也一样。
 
 文件在每次修改时写入，先写临时文件再改名替换。如果文件解析失败，程序会先把它原样复制为 `quickcommands.json.broken-<YYYYMMDD-HHMMSS>`，页面显示为空，并提示副本的名称，下次修改时才替换原文件。如果文件根本读不了（或复制失败），页面会说明，并且在程序重新启动前不会写入它。
+
+## ai-sessions.json
+
+AI 页的对话：一个数组，每段对话有 `id`、`title`（第一个问题截短）、`updated` 时间和按发言顺序排列的 `messages`。一条消息有 `role`（`user`、`assistant`、`tool` 或 `system`）、`text`，命令的输出还有产生它的 `command`。一轮结束时保存，页签重新打开时恢复最近更新的那一段。
+
+读不出来的文件会另存一份 `ai-sessions.json.broken-<日期时间>`，和 `hosts.json` 一样。对话不参与同步：里面是服务器打印出来的东西。
 
 ## commandeditor.txt
 

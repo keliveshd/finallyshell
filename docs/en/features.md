@@ -54,6 +54,7 @@ supported. [configuration.md](configuration.md) covers the files on disk;
   - [IP locations](#ip-locations)
   - [Trace route](#trace-route)
 - [Commands tab](#commands-tab)
+- [AI tab](#ai-tab)
   - [Command editor](#command-editor)
 - [Options window](#options-window)
   - [General](#general)
@@ -2436,6 +2437,73 @@ lines in and send them, without saving them as a quick command first.
 
 Not supported: syntax highlighting, several editor tabs, variables in
 commands, and opening the editor in a window of its own.
+
+## AI tab
+
+The "AI" tab at the bottom right is an assistant that works the session
+it belongs to: ask in plain language, and it answers, runs the command
+it proposed, reads the output and carries on until it can say what it
+found. A tab of the panel belongs to a session, so the AI tab of a local
+terminal, or of a tab with nothing open, says it is not available.
+
+### Providers
+
+Options › AI picks the provider and the model: DeepSeek, OpenAI,
+Anthropic, Google Gemini, Kimi, Zhipu, Doubao, Qwen and OpenRouter, each
+with its own defaults, Ollama for a model on your own machine, and
+"Custom" for any endpoint that speaks the OpenAI API. A base URL
+overrides the provider's, which is how a proxy or a self-hosted gateway
+is used.
+
+The API key is not in `settings.json`: it is in the credential store,
+under `ai/<provider>`, so a settings file copied between computers
+carries no secret. The page shows whether a key is saved and takes a new
+one; with none saved, the tab says so instead of failing at the first
+question.
+
+### Permission modes
+
+The segmented control above the composer holds the mode:
+
+- **Answer only**: the assistant explains, and no command runs.
+- **Ask first**: every command it proposes shows in a banner with the
+  command and Run and Cancel; Esc cancels too.
+- **Auto-run**: the commands run as they come, up to twenty turns, so a
+  request like "check why nginx restarts" can be finished in one go.
+
+Whatever the mode, a command that would take the host down stops for
+confirmation: `rm -rf /` and the other whole-filesystem removals,
+`mkfs`, `dd` to a device, the shell fork bomb, `shutdown`, `reboot`,
+`halt`, `poweroff` and `init 0` or `6`. The check reads the command as
+text, so it is a seat belt rather than a sandbox.
+
+Commands run over the session's SSH connection, on its own channel, as
+the session's user: the terminal itself is left alone, so the command
+does not appear in the shell's history or disturb what is on screen. The
+output is capped at a megabyte per command, and the tail beyond it is
+dropped with a note.
+
+### The conversation
+
+The transcript scrolls, with your messages on one side and the
+assistant's on the other: its text as it streams in, then each command
+in a code block with its output below, opened to the last lines. The
+composer sends with the Send button or Enter (Shift+Enter for a new
+line), and Esc stops a running turn.
+
+Chats are kept in `ai-sessions.json` (see
+[configuration.md](configuration.md)): the tab reopens its last
+conversation, and New chat starts another, keeping the old one. A turn
+is saved when it finishes, so closing the window mid-turn keeps what
+had arrived.
+
+### What it is told
+
+The system prompt names the host, its address, port and user, and the
+permission mode, and asks for one command at a time, a plan before a
+multi-step job and a summary at the end. The conversation carries the
+last turns as they happened, so a follow-up question has the earlier
+output to work from.
 
 ## Options window
 

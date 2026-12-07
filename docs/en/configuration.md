@@ -17,6 +17,7 @@ behind each setting.
 - [Sync](#sync)
 - [Command history](#command-history)
 - [quickcommands.json](#quickcommandsjson)
+- [ai-sessions.json](#ai-sessionsjson)
 - [commandeditor.txt](#commandeditortxt)
 - [updater.json](#updaterjson)
 - [Updates in mygo.json](#updates-in-mygojson)
@@ -45,6 +46,7 @@ instead.
 | `hosts.before-sync.json` | `hosts.json` as it was before the last sync that changed it. |
 | `history/<host ID>.txt` | The command bar's history of each host, and `history/local.txt` of local terminals (see [Command history](#command-history)). |
 | `quickcommands.json` | The Commands tab's quick commands (see [quickcommands.json](#quickcommandsjson)). |
+| `ai-sessions.json` | The AI tab's chats (see [ai-sessions.json](#ai-sessionsjson)). |
 | `quickcommands.json.broken-<date-time>` | A copy of a `quickcommands.json` that could not be read. |
 | `commandeditor.txt` | The text of the Commands tab's command editor (see [commandeditor.txt](#commandeditortxt)). |
 | `geo/` | IP location data, downloaded only when you agree: `ip2region_v4.xdb`, `ip2region_v6.xdb`, and `cache.json`, the online lookups' answers (see [IP locations](features.md#ip-locations)). |
@@ -354,6 +356,19 @@ it. If it cannot be parsed, the app copies it as is to
 with a note naming the copy, and the next change replaces the file. If it
 cannot be read at all (or the copy fails), the tab says so and nothing
 is saved to it until the app starts again.
+
+## ai-sessions.json
+
+The AI tab's conversations: one array of chats, each with an `id`, its
+`title` (the first question, cut short), the `updated` time and its
+`messages` in the order they were said. A message has a `role`
+(`user`, `assistant`, `tool` or `system`), its `text`, and, for a
+command's output, the `command` it came from. A chat is saved when a
+turn ends, and the tab reopens the most recently updated one.
+
+`ai-sessions.json.broken-<date-time>` is a copy of a file that could not
+be read, as with `hosts.json`. Chats are not synced: they hold what your
+servers printed.
 
 ## commandeditor.txt
 

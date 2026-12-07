@@ -164,6 +164,18 @@ Servers whose locale isn't UTF-8 work too: the terminal converts GBK, GB18030, B
 - Drag the dividers between panels to resize them; the sizes are remembered.
 - Optional sync of connections and settings between computers, through a GitHub gist, a WebDAV folder (Jianguoyun, Nextcloud...) or S3-compatible storage (Cloudflare R2, Backblaze B2...) of your own, encrypted on your computer with a password only you know. No account with us, no server, nothing to pay.
 
+### AI assistant
+
+The **AI** tab of the bottom panel is a terminal agent: ask in plain language, and the assistant answers, runs the command it proposed on the open session, reads the output and carries on until it can tell you what it found.
+
+- Eleven providers out of the box, DeepSeek and OpenAI among them, Anthropic, Google Gemini, Kimi, Zhipu, Doubao, Qwen, Ollama, OpenRouter and any OpenAI-compatible endpoint. The API key goes to the credential store, never to the settings file.
+- Three permission modes above the composer. **Answer only** explains without touching the host; **Ask first** puts every command in a banner with Run and Cancel; **Auto-run** runs them, except the destructive ones, which still wait for a yes.
+- Commands such as `rm -rf /`, `mkfs`, `dd of=/dev/...`, fork bombs, `shutdown` and `reboot` are always held for confirmation.
+- Chats outlive the session in `ai-sessions.json` beside `hosts.json`; one tab, one conversation, and New chat starts another.
+- Options › AI sets the provider, the model, a base URL for a local or proxied endpoint, the reply cap and the key.
+
+The tab belongs to a session: a local terminal has no host to work on, and says so.
+
 [docs/en/features.md](docs/en/features.md) describes every feature in detail, and [docs/en/configuration.md](docs/en/configuration.md) the files the app keeps.
 
 ## Keyboard shortcuts
