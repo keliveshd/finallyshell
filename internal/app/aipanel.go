@@ -6,12 +6,16 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"finallyshell/internal/ai"
@@ -332,6 +336,9 @@ func (a *App) sendAI() {
 			Context:     prompt,
 			MaxTokens:   a.settings.AIMaxTokens,
 			Temperature: 0,
+			// A turn that stops advancing dumps the goroutines, or a
+			// frozen window leaves nothing to read.
+			Dump: func(why string) { a.AIDump(why, os.Getenv("FINALLYSHELL_AI_LOG")) },
 		}
 		if s := a.aiSession(); s != nil {
 			client := s.client
@@ -348,6 +355,12 @@ func (a *App) sendAI() {
 			case ok := <-answer:
 				return ok
 			case <-ctx.Done():
+				return false
+			case <-time.After(confirmWait):
+				// The window never showed the question: the UI thread
+				// is wedged, or the dialog was lost. Say so, rather
+				// than wait forever for an answer that cannot come.
+				a.AIDump("the confirmation dialog was never answered", os.Getenv("FINALLYSHELL_AI_LOG"))
 				return false
 			}
 		}
@@ -921,4 +934,63 @@ func (a *App) fetchAIModels() {
 		}
 		ask(key)
 	})
+}
+
+// AIDump writes why, and every goroutine where it waits, to dump.log in
+// the app's logs folder, then shows the file. A turn that hangs writes no
+// crash log, so this is what a report of "it froze while the assistant was
+// answering" can be checked against. logPath is where tracef
+// (FINALLYSHELL_AI_LOG) writes, or "".
+func (a *App) AIDump(why, logPath string) {
+	buf := make([]byte, 1<<20)
+	buf = buf[:runtime.Stack(buf, true)]
+	dir, err := mygo.App.Path(mygo.PathLogs)
+	if err != nil || dir == "" {
+		return
+	}
+	path := filepath.Join(dir, "dump.log")
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "\n=== %s\n%s\n%s\n", time.Now().Format(time.RFC3339), why, buf)
+	if logPath != "" {
+		fmt.Fprintf(f, "ai trace: %s\n", logPath)
+	}
+}
+
+// How long the main thread may fail to run posted work before its goroutines
+// are dumped, and how often it is asked to: long enough that a slow paint or
+// a big paste is not taken for a hang, short enough to catch a freeze while
+// the user is still watching it.
+const (
+	mainStall    = 15 * time.Second
+	mainProbeGap = 5 * time.Second
+	// confirmWait is how long a command waits for its confirmation before
+	// the turn treats it as denied: long enough to answer a dialog, short
+	// enough that a wedged window does not hang the turn all night.
+	confirmWait = 5 * time.Minute
+)
+
+// WatchMainThread writes the goroutines' stacks to dump.log when the main
+// thread stops running posted work. A hung window ends no process, so the
+// runtime writes no crash log for one, and a report of "it froze" would
+// otherwise leave nothing to read.
+func (a *App) WatchMainThread() {
+	go func() {
+		for {
+			ran := make(chan struct{})
+			start := time.Now()
+			a.post(func() { close(ran) })
+			select {
+			case <-ran:
+			case <-time.After(mainStall):
+				a.AIDump(fmt.Sprintf("the main thread ran no posted work for %s",
+					time.Since(start).Round(time.Second)), os.Getenv("FINALLYSHELL_AI_LOG"))
+				<-ran // it is back: measure again from here, at once
+			}
+			time.Sleep(mainProbeGap)
+		}
+	}()
 }

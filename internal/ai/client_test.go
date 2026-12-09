@@ -247,3 +247,41 @@ func asHTTPError(err error, target **HTTPError) bool {
 	}
 	return ok
 }
+
+// Terminators come in both spellings in the wild: the standard "data:
+// [DONE]" and, from relays that write the field without a space,
+// "data:[DONE]". Both end the stream where they appear, so text after one
+// is not read: a provider that answers with one and then hangs has nothing
+// more to send.
+func TestOpenAIStreamDoneWithoutSpace(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data:{\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data:[DONE]\n\n")
+		_, _ = io.WriteString(w, "data:{\"choices\":[{\"delta\":{\"content\":\"late\"}}]}\n\n")
+	}))
+	defer srv.Close()
+	c := NewOpenAIClient(srv.URL+"/v1", "sk-test")
+	got := collect(t, c, Request{Model: "m", Messages: []Message{{Role: RoleUser, Content: "hi"}}})
+	if got != "ok" {
+		t.Fatalf("text = %q, want ok", got)
+	}
+}
+
+// A stream that ends without a blank line after the terminator still ends
+// there: some relays close right behind "[DONE]".
+func TestOpenAIStreamDoneAtEOF(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data:{\"choices\":[{\"delta\":{\"content\":\"tail\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data:[DONE]")
+	}))
+	defer srv.Close()
+	c := NewOpenAIClient(srv.URL+"/v1", "sk-test")
+	got := collect(t, c, Request{Model: "m", Messages: []Message{{Role: RoleUser, Content: "hi"}}})
+	if got != "tail" {
+		t.Fatalf("text = %q, want tail", got)
+	}
+}

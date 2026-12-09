@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -84,6 +85,12 @@ type Agent struct {
 	MaxTurns    int
 	MaxTokens   int
 	Temperature float64
+	// Dump, when set, is called with every goroutine's stack once a turn
+	// goes StreamStall without a byte. A hung turn writes no crash log,
+	// so this is what a report of "it froze" can be checked against.
+	Dump StackDumper
+	// StreamStall overrides streamStall, for tests.
+	StreamStall time.Duration
 
 	// last is the health of the last stream this agent read, for a
 	// caller that has to explain a turn that came back empty.
@@ -155,6 +162,16 @@ func (ag *Agent) stream(ctx context.Context, msgs []Message, turn int) (string, 
 	// hold open for minutes.
 	live, stop := idleGuard(ctx, streamIdle)
 	defer stop()
+	// A turn that stops advancing for streamStall dumps the goroutines:
+	// the window is hung by then, and nothing else will say where.
+	var beats atomic.Int64
+	stall := ag.StreamStall
+	if stall <= 0 {
+		stall = streamStall
+	}
+	defer watchStall(&beats, stall, ag.Dump, func(d time.Duration) string {
+		return fmt.Sprintf("ai: turn %d has taken no data for %s (model %s)", turn, d, ag.Model)
+	})()
 	tracef("turn %d: POST model=%s msgs=%d", turn, ag.Model, len(req.Messages))
 	events, err := ag.Client.Stream(live, req)
 	if err != nil {
@@ -178,6 +195,7 @@ func (ag *Agent) stream(ctx context.Context, msgs []Message, turn int) (string, 
 		if health.Deltas == 0 {
 			tracef("turn %d: first delta after %s", turn, time.Since(start).Round(time.Millisecond))
 		}
+		beats.Add(1)
 		b.WriteString(ev.Delta)
 		health.Deltas++
 		health.Bytes += len(ev.Delta)

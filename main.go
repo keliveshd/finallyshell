@@ -446,6 +446,8 @@ func main() {
 		opts.Content = ui.View(a.View)
 		plat.win = mygo.NewWindow(opts)
 		plat.focused = []app.WindowKind{app.WindowMain}
+		// A frozen window leaves no crash log: this writes one.
+		a.WatchMainThread()
 		plat.win.OnFocus(func() { plat.focus(app.WindowMain) })
 		plat.win.OnLeaveFullScreen(a.WindowLeftFullScreen)
 		// The close button may hide the window to the tray, or ask first;
