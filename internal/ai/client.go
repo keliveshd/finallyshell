@@ -28,8 +28,12 @@ type Request struct {
 // or Err at any point.
 type StreamEvent struct {
 	Delta string
-	Done  bool
-	Err   error
+	// Reasoning is text the provider streamed before the reply, as a
+	// reasoning model's own notes. It is not part of the reply: it shows
+	// that the turn is alive while the model thinks.
+	Reasoning string
+	Done      bool
+	Err       error
 }
 
 // Client streams assistant replies for one provider.

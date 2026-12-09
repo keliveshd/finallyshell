@@ -79,6 +79,9 @@ func (c *openAIClient) Stream(ctx context.Context, req Request) (<-chan StreamEv
 				return false, fmt.Errorf("%s", chunk.Error.Message)
 			}
 			for _, choice := range chunk.Choices {
+				if text := choice.Delta.ReasoningContent; text != "" {
+					events <- StreamEvent{Reasoning: text}
+				}
 				if text := choice.Delta.Content; text != "" {
 					events <- StreamEvent{Delta: text}
 				}

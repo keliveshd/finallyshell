@@ -42,6 +42,9 @@ type EventKind int
 const (
 	// EventDelta is a chunk of the assistant reply.
 	EventDelta EventKind = iota
+	// EventThinking is a reasoning model's own notes, streamed before
+	// its reply: the turn is alive, but nothing of the reply has come.
+	EventThinking
 	// EventDone ends one assistant message; Text is the whole reply.
 	EventDone
 	// EventToolStart means a command is about to run.
@@ -196,6 +199,16 @@ func (ag *Agent) stream(ctx context.Context, msgs []Message, turn int) (string, 
 			tracef("turn %d: first delta after %s", turn, time.Since(start).Round(time.Millisecond))
 		}
 		beats.Add(1)
+		if ev.Reasoning != "" {
+			// Thinking is not the reply, but it is data: it keeps the
+			// turn alive and shows the model is working.
+			beats.Add(1)
+			health.Reasoning += len(ev.Reasoning)
+			ag.emit(Event{Kind: EventThinking, Delta: ev.Reasoning, Turn: turn})
+		}
+		if ev.Delta == "" {
+			continue
+		}
 		b.WriteString(ev.Delta)
 		health.Deltas++
 		health.Bytes += len(ev.Delta)
@@ -330,6 +343,8 @@ func (e Event) String() string {
 	switch e.Kind {
 	case EventDelta:
 		return fmt.Sprintf("delta(%q)", e.Delta)
+	case EventThinking:
+		return fmt.Sprintf("thinking(%q)", e.Delta)
 	case EventDone:
 		return "done"
 	case EventToolStart:

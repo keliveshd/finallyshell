@@ -84,7 +84,12 @@ type aiState struct {
 	// deltas are collected and one redraw follows.
 	pending  string
 	flushing bool
-	mu       sync.Mutex // guards pending and flushing, written from the agent's goroutine
+	// thinking is the reasoning model's notes as they stream in: not the
+	// reply, but the sign that the model is working, shown while nothing
+	// of the reply has come.
+	pendingThink string
+	thinking     string
+	mu           sync.Mutex // guards pending, pendingThink and flushing, written from the agent's goroutine
 
 	// Stream health of the turn in flight, for the line shown when it
 	// ends with nothing.
@@ -307,6 +312,7 @@ func (a *App) sendAI() {
 	q.input = ""
 	q.err = nil
 	q.stream = ""
+	q.thinking = ""
 	q.live = &ai.Message{Role: ai.RoleAssistant, At: time.Now()}
 	q.busy = true
 	q.chat.Append(&ai.Message{Role: ai.RoleUser, Content: text, Done: true, At: time.Now()})
@@ -372,6 +378,10 @@ func (a *App) sendAI() {
 				a.pushDelta(chat, ev.Delta)
 				return
 			}
+			if ev.Kind == ai.EventThinking {
+				a.pushThinking(chat, ev.Delta)
+				return
+			}
 			a.post(func() { a.aiEvent(chat, ev) })
 		}
 		msgs, runErr := ag.Run(ctx, history, text)
@@ -381,8 +391,10 @@ func (a *App) sendAI() {
 			// pending is a duplicate of it.
 			q.mu.Lock()
 			q.pending = ""
+			q.pendingThink = ""
 			q.flushing = false
 			q.mu.Unlock()
+			q.thinking = ""
 			q.busy = false
 			q.cancel = nil
 			q.live = nil
@@ -423,14 +435,45 @@ func (a *App) pushDelta(chat *ai.Session, text string) {
 
 // flushDelta shows the text that arrived since the last frame, and lets
 // the next delta ask for another one. Runs on the UI thread.
+// pushThinking shows a reasoning model's notes as they come, coalesced
+// into a frame as pushDelta does.
+func (a *App) pushThinking(chat *ai.Session, text string) {
+	if text == "" {
+		return
+	}
+	q := &a.aiUI
+	q.mu.Lock()
+	q.pendingThink += text
+	if q.flushing {
+		q.mu.Unlock()
+		return
+	}
+	q.flushing = true
+	q.mu.Unlock()
+	a.post(func() { a.flushDelta(chat) })
+}
+
 func (a *App) flushDelta(chat *ai.Session) {
 	q := &a.aiUI
 	q.mu.Lock()
 	text := q.pending
 	q.pending = ""
+	think := q.pendingThink
+	q.pendingThink = ""
 	q.flushing = false
 	q.mu.Unlock()
-	if text == "" || chat != q.chat {
+	if chat != q.chat {
+		return
+	}
+	if think != "" {
+		// Only the tail is kept: what the model is doing now.
+		q.thinking += think
+		if n := len(q.thinking); n > aiThinkingTail {
+			q.thinking = "…" + q.thinking[n-aiThinkingTail:]
+		}
+		a.redraw()
+	}
+	if text == "" {
 		return
 	}
 	q.stream += text
@@ -615,6 +658,12 @@ func (a *App) aiTranscript(c *ui.Context) {
 				ui.Spinner(c)
 				ui.Text(c, locales.AiThinking()).FontSize(11).TextColor(theme.TextMuted)
 			})
+			// A reasoning model writes its notes before its reply: they
+			// scroll here, so a turn that sends nothing but thinking for
+			// half a minute reads as work, not as a frozen window.
+			if tail := aiThinkingLine(q.thinking); tail != "" {
+				ui.Text(c, tail).FontSize(11).TextColor(theme.TextMuted).Padding(2, 4)
+			}
 		}
 	})
 }
@@ -965,6 +1014,11 @@ func (a *App) AIDump(why, logPath string) {
 // a big paste is not taken for a hang, short enough to catch a freeze while
 // the user is still watching it.
 const (
+	// aiThinkingTail is how much of a reasoning model's notes is kept for
+	// the line under the spinner: enough for the last few words, not the
+	// whole essay.
+	aiThinkingTail = 120
+
 	mainStall    = 15 * time.Second
 	mainProbeGap = 5 * time.Second
 	// confirmWait is how long a command waits for its confirmation before
@@ -993,4 +1047,21 @@ func (a *App) WatchMainThread() {
 			time.Sleep(mainProbeGap)
 		}
 	}()
+}
+
+// aiThinkingLine is the last line of a reasoning model's notes, for the row
+// under the spinner: one line, nowrap whitespace, ending at a word.
+func aiThinkingLine(thinking string) string {
+	tail := strings.TrimSpace(thinking)
+	if tail == "" {
+		return ""
+	}
+	if n := len(tail); n > aiThinkingTail {
+		tail = "…" + tail[n-aiThinkingTail:]
+	}
+	tail = strings.Join(strings.Fields(tail), " ")
+	if r := []rune(tail); len(r) > aiThinkingTail {
+		tail = "…" + string(r[len(r)-aiThinkingTail:])
+	}
+	return tail
 }

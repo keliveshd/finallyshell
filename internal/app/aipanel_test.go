@@ -220,3 +220,19 @@ func TestEmptyReplyIsExplained(t *testing.T) {
 		t.Fatalf("the message is %q", msg)
 	}
 }
+
+// The thinking line under the spinner is one short line: the tail of the
+// model's notes, whitespace folded.
+func TestAIThinkingLine(t *testing.T) {
+	if got := aiThinkingLine(""); got != "" {
+		t.Fatalf("empty = %q", got)
+	}
+	if got := aiThinkingLine("a\n\nb   c"); got != "a b c" {
+		t.Fatalf("spaces = %q", got)
+	}
+	long := strings.Repeat("思", 300)
+	got := aiThinkingLine(long)
+	if !strings.HasPrefix(got, "…") || len([]rune(got)) > aiThinkingTail+1 {
+		t.Fatalf("long = %q (%d runes)", got, len([]rune(got)))
+	}
+}

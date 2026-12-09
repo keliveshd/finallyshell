@@ -285,3 +285,37 @@ func TestOpenAIStreamDoneAtEOF(t *testing.T) {
 		t.Fatalf("text = %q, want tail", got)
 	}
 }
+
+// A reasoning model streams its notes in reasoning_content before any
+// content: they come out as Reasoning, not as reply text.
+func TestOpenAIStreamReasoning(t *testing.T) {
+	srv := newSSEServer(t,
+		`{"choices":[{"delta":{"reasoning_content":"let me think"}}]}`,
+		`{"choices":[{"delta":{"content":"42"}}]}`,
+		`[DONE]`,
+	)
+	c := NewOpenAIClient(srv.URL+"/v1", "sk-test")
+	var think, text strings.Builder
+	for ev := range mustStream(t, c, Request{Model: "m", Messages: []Message{{Role: RoleUser, Content: "q"}}}) {
+		if ev.Err != nil {
+			t.Fatalf("stream: %v", ev.Err)
+		}
+		think.WriteString(ev.Reasoning)
+		text.WriteString(ev.Delta)
+	}
+	if think.String() != "let me think" {
+		t.Fatalf("reasoning = %q", think.String())
+	}
+	if text.String() != "42" {
+		t.Fatalf("text = %q", text.String())
+	}
+}
+
+func mustStream(t *testing.T, c Client, req Request) <-chan StreamEvent {
+	t.Helper()
+	ev, err := c.Stream(context.Background(), req)
+	if err != nil {
+		t.Fatalf("stream: %v", err)
+	}
+	return ev
+}

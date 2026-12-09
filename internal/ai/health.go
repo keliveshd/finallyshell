@@ -23,9 +23,12 @@ const streamIdle = 90 * time.Second
 
 // StreamHealth is what one stream did, for the caller's diagnostics.
 type StreamHealth struct {
-	Deltas  int // how many deltas arrived
-	Bytes   int // how many bytes of reply text arrived
-	Elapsed time.Duration
+	Deltas int // how many deltas arrived
+	Bytes  int // how many bytes of reply text arrived
+	// Reasoning is how many bytes of a reasoning model's notes came
+	// before the reply: a turn can be alive on them alone.
+	Reasoning int
+	Elapsed   time.Duration
 }
 
 // Empty reports whether the stream produced no reply text at all.
@@ -33,7 +36,11 @@ func (h StreamHealth) Empty() bool { return h.Bytes == 0 }
 
 // String is for logs.
 func (h StreamHealth) String() string {
-	return fmt.Sprintf("%d deltas, %d bytes, %s", h.Deltas, h.Bytes, h.Elapsed.Round(time.Millisecond))
+	s := fmt.Sprintf("%d deltas, %d bytes, %s", h.Deltas, h.Bytes, h.Elapsed.Round(time.Millisecond))
+	if h.Reasoning > 0 {
+		s += fmt.Sprintf(", %d bytes of thinking", h.Reasoning)
+	}
+	return s
 }
 
 // Health is the health of the last stream the agent read: how many
