@@ -56,6 +56,20 @@ type aiState struct {
 	saveErr  error  // why the sessions could not be saved
 	notice   string // a one-line note for the user
 	lastTurn int
+
+	// The options page's own state: what is typed in the key field,
+	// whether a key is already kept, and the model list the provider
+	// answered with. It is here, not in a local of the page, because
+	// the page is a function run on every frame: a local would be empty
+	// again on the next one, which is what made the key field look like
+	// it took no input.
+	keyInput   string
+	keyProbed  bool // the store was asked whether a key is kept
+	keyKept    bool // it answered that one is
+	models     []string
+	modelsFrom string // the provider the list was fetched for
+	modelsBusy bool
+	modelsErr  error
 }
 
 // panelMessages are the messages the transcript shows.
@@ -593,22 +607,51 @@ func (a *App) aiOptionsPage(c *ui.Context) {
 					s.AIProvider = string(p.ID)
 					// The model and the base URL default to the
 					// provider's: clear them so the new provider's
-					// apply.
+					// apply. A model list belongs to the provider it
+					// came from, too.
 					s.AIModel = ""
 					s.AIBaseURL = ""
 				})
+				a.aiUI.models = nil
+				a.aiUI.modelsErr = nil
+				a.aiUI.modelsFrom = ""
+				a.aiUI.keyProbed = false
+				a.aiUI.keyKept = false
 			}
 		})
 		ui.Field(c, locales.OptionAIModel(), func() {
-			model := s.AIModel
 			p := ai.Get(ai.ProviderID(s.AIProvider))
 			placeholder := ""
 			if p != nil {
 				placeholder = p.DefaultModel
 			}
-			in := ui.TextInput(c, &model).Placeholder(placeholder).Width(320)
-			if in.Changed() {
-				a.changeSettings(func() { s.AIModel = strings.TrimSpace(model) })
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				model := s.AIModel
+				in := ui.TextInput(c, &model).Placeholder(placeholder).Width(320)
+				if in.Changed() {
+					a.changeSettings(func() { s.AIModel = strings.TrimSpace(model) })
+				}
+				label := locales.AiFetchModels()
+				if a.aiUI.modelsBusy {
+					label = locales.AiFetchingModels()
+				}
+				if ui.Button(c, label).Disabled(a.aiUI.modelsBusy).Clicked() {
+					a.fetchAIModels()
+				}
+			})
+			if err := a.aiUI.modelsErr; err != nil {
+				widgets.Muted(c, err.Error()).FontSize(12)
+			}
+			// The list the provider answered with: a picker, once it
+			// has one, beside the field that still takes a typed name.
+			if len(a.aiUI.models) > 0 {
+				picked := s.AIModel
+				if picked == "" {
+					picked = a.aiUI.models[0]
+				}
+				if ui.Select(c, &picked, a.aiUI.models).Width(320).Changed() {
+					a.changeSettings(func() { s.AIModel = strings.TrimSpace(picked) })
+				}
 			}
 		})
 		ui.Field(c, locales.OptionAIBaseURL(), func() {
@@ -665,27 +708,125 @@ func (a *App) aiOptionsPage(c *ui.Context) {
 	})
 }
 
-// aiKeyField is the API key: a password input showing whether a key is
-// kept, with a button to replace it. The key never passes through the
-// settings: it is kept in the system's credential store, under the
-// provider's own key.
+// aiKeyField is the API key: a password input whose text lives in the
+// panel's state (the page redraws every frame, so a local would forget
+// it), a button that saves it, and a line saying whether one is already
+// kept. The key never passes through the settings: it is kept in the
+// system's credential store, under the provider's own key.
 func (a *App) aiKeyField(c *ui.Context) {
+	q := &a.aiUI
 	p := ai.Get(ai.ProviderID(a.settings.AIProvider))
 	if p == nil {
 		p = &ai.Catalog[0]
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		if a.secretsUnavailable() {
-			ui.Text(c, locales.AiNoSession()).FontSize(12).TextColor(theme.TextMuted)
+	if a.secretsUnavailable() {
+		ui.Text(c, locales.AiNoSession()).FontSize(12).TextColor(theme.TextMuted)
+		return
+	}
+	// Ask the store once whether a key is kept, so the line under the
+	// input can say so.
+	if !q.keyProbed {
+		q.keyProbed = true
+		a.secret(aiSecretKey(p.ID), func(value string, ok bool) {
+			// A save may have landed while the read was in flight: a
+			// key kept is kept, whatever the read saw.
+			q.keyKept = q.keyKept || (ok && strings.TrimSpace(value) != "")
+			a.redraw()
+		})
+	}
+
+	save := func() {
+		key := strings.TrimSpace(q.keyInput)
+		if key == "" {
 			return
 		}
-		value := ""
-		in := ui.TextInput(c, &value).Password().Width(320).Placeholder(locales.OptionAIKey())
-		if in.Submitted() || ui.PrimaryButton(c, locales.AiInputPlaceholder()).Clicked() {
-			key := strings.TrimSpace(value)
-			if key != "" {
-				a.setSecret(aiSecretKey(p.ID), key)
-			}
+		a.setSecret(aiSecretKey(p.ID), key)
+		q.keyInput = ""
+		q.keyKept = true
+		// A new key may unlock a different model list than the one
+		// fetched with the old.
+		q.models = nil
+		q.modelsErr = nil
+		a.redraw()
+	}
+
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		in := ui.TextInput(c, &q.keyInput).Password().Width(320).
+			Placeholder(locales.OptionAIKey()).
+			OnSubmit(save)
+		if in.Submitted() {
+			save()
 		}
+		if ui.Button(c, locales.AiSaveKey()).Clicked() {
+			save()
+		}
+	})
+	if q.keyKept {
+		widgets.Muted(c, locales.AiKeySaved()).FontSize(12)
+	}
+}
+
+// errAINoModels is the answer of a provider that listed none.
+type errAINoModels struct{}
+
+func (errAINoModels) Error() string { return locales.AiModelsEmpty() }
+
+// fetchAIModels asks the provider which models the saved key may use and
+// keeps the answer in the panel's state, where the options page reads it.
+// It returns at once: the request runs off the UI thread, as a chat's
+// does, and redraws the page when it answers.
+func (a *App) fetchAIModels() {
+	q := &a.aiUI
+	if q.modelsBusy {
+		return
+	}
+	p := ai.Get(ai.ProviderID(a.settings.AIProvider))
+	if p == nil {
+		p = &ai.Catalog[0]
+	}
+	base := a.settings.AIBaseURL
+	if base == "" {
+		base = p.BaseURL
+	}
+	style, id, name := p.Style, p.ID, p.Name
+	q.modelsBusy = true
+	q.modelsErr = nil
+	a.redraw()
+
+	// The key typed but not saved yet counts: the answer is what the
+	// user wants to see before deciding to keep it.
+	ask := func(key string) {
+		go func() {
+			models, err := ai.ListModels(context.Background(), style, base, key)
+			a.post(func() {
+				q.modelsBusy = false
+				q.modelsFrom = string(id)
+				switch {
+				case err != nil:
+					q.models = nil
+					q.modelsErr = err
+				case len(models) == 0:
+					q.models = nil
+					q.modelsErr = errAINoModels{}
+				default:
+					q.models = models
+					q.modelsErr = nil
+				}
+				a.redraw()
+			})
+		}()
+	}
+	if typed := strings.TrimSpace(q.keyInput); typed != "" {
+		ask(typed)
+		return
+	}
+	a.secret(aiSecretKey(id), func(key string, ok bool) {
+		if !ok || strings.TrimSpace(key) == "" {
+			q.modelsBusy = false
+			q.modelsErr = errAINoKey{provider: name}
+			a.redraw()
+			return
+		}
+		ask(key)
 	})
 }

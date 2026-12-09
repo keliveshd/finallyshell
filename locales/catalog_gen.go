@@ -11574,6 +11574,66 @@ func (msgs Messages) AiMissingKey() string {
 	return Catalog.Format(msgs.locale, "aiMissingKey", nil)
 }
 
+// AiSaveKey says "Save"
+// in the language the app shows.
+func AiSaveKey() string { return In(i18n.Locale()).AiSaveKey() }
+
+// AiSaveKey says "Save"
+// in the language of msgs.
+func (msgs Messages) AiSaveKey() string {
+	return Catalog.Format(msgs.locale, "aiSaveKey", nil)
+}
+
+// AiKeySaved says "A key is saved. Type a new one to replace it."
+// in the language the app shows.
+func AiKeySaved() string { return In(i18n.Locale()).AiKeySaved() }
+
+// AiKeySaved says "A key is saved. Type a new one to replace it."
+// in the language of msgs.
+func (msgs Messages) AiKeySaved() string {
+	return Catalog.Format(msgs.locale, "aiKeySaved", nil)
+}
+
+// AiFetchModels says "Fetch models"
+// in the language the app shows.
+func AiFetchModels() string { return In(i18n.Locale()).AiFetchModels() }
+
+// AiFetchModels says "Fetch models"
+// in the language of msgs.
+func (msgs Messages) AiFetchModels() string {
+	return Catalog.Format(msgs.locale, "aiFetchModels", nil)
+}
+
+// AiFetchingModels says "Fetching…"
+// in the language the app shows.
+func AiFetchingModels() string { return In(i18n.Locale()).AiFetchingModels() }
+
+// AiFetchingModels says "Fetching…"
+// in the language of msgs.
+func (msgs Messages) AiFetchingModels() string {
+	return Catalog.Format(msgs.locale, "aiFetchingModels", nil)
+}
+
+// AiPickModel says "Pick a model"
+// in the language the app shows.
+func AiPickModel() string { return In(i18n.Locale()).AiPickModel() }
+
+// AiPickModel says "Pick a model"
+// in the language of msgs.
+func (msgs Messages) AiPickModel() string {
+	return Catalog.Format(msgs.locale, "aiPickModel", nil)
+}
+
+// AiModelsEmpty says "The provider returned no models."
+// in the language the app shows.
+func AiModelsEmpty() string { return In(i18n.Locale()).AiModelsEmpty() }
+
+// AiModelsEmpty says "The provider returned no models."
+// in the language of msgs.
+func (msgs Messages) AiModelsEmpty() string {
+	return Catalog.Format(msgs.locale, "aiModelsEmpty", nil)
+}
+
 // AiNoSession says "No session is open: pick a tab or a row first."
 // in the language the app shows.
 func AiNoSession() string { return In(i18n.Locale()).AiNoSession() }
