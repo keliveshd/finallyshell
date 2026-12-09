@@ -169,3 +169,54 @@ func TestAIErrorExplainsDNS(t *testing.T) {
 		t.Fatal("aiError(nil) is not nil")
 	}
 }
+
+// A burst of deltas is collected into one frame: posting a redraw per
+// delta is what made the window stop responding while a fast provider
+// streamed.
+func TestDeltasAreCoalesced(t *testing.T) {
+	a, p := testApp(t)
+	chat := ai.StartSession()
+	a.aiUI.chat = chat
+	a.aiUI.sessions = []*ai.Session{chat}
+
+	// A thousand deltas: one frame is asked for, not a thousand.
+	for range 1000 {
+		a.pushDelta(chat, "x")
+	}
+	if n := len(p.posts); n != 1 {
+		t.Fatalf("1000 deltas asked for %d posts", n)
+	}
+	if got := a.aiUI.pending; len(got) != 1000 {
+		t.Fatalf("pending holds %d bytes", len(got))
+	}
+
+	// The frame that runs shows all of it, and the next delta may ask
+	// for another.
+	(<-p.posts)()
+	if a.aiUI.stream != strings.Repeat("x", 1000) {
+		t.Fatalf("stream holds %d bytes", len(a.aiUI.stream))
+	}
+	if a.aiUI.pending != "" {
+		t.Fatalf("pending still holds %d bytes", len(a.aiUI.pending))
+	}
+	a.pushDelta(chat, "y")
+	if n := len(p.posts); n != 1 {
+		t.Fatalf("the next delta asked for %d posts", n)
+	}
+}
+
+// A stream that ended with nothing says what it did, not just that it
+// failed: the empty reply reads as a hang otherwise.
+func TestEmptyReplyIsExplained(t *testing.T) {
+	a, _ := testApp(t)
+	chat := ai.StartSession()
+	a.aiUI.chat = chat
+	a.aiUI.busy = true
+	a.aiUI.live = &ai.Message{Role: ai.RoleAssistant}
+	a.aiUI.streamHealth = "0 deltas, 0 bytes, 1ms"
+
+	msg := locales.AiErrorNoReply(a.aiUI.streamHealth)
+	if !strings.Contains(msg, "0 deltas") {
+		t.Fatalf("the message is %q", msg)
+	}
+}

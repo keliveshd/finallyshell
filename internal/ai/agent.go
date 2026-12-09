@@ -84,6 +84,10 @@ type Agent struct {
 	MaxTurns    int
 	MaxTokens   int
 	Temperature float64
+
+	// last is the health of the last stream this agent read, for a
+	// caller that has to explain a turn that came back empty.
+	last *StreamHealth
 }
 
 func (ag *Agent) maxTurns() int {
@@ -145,20 +149,50 @@ func (ag *Agent) stream(ctx context.Context, msgs []Message, turn int) (string, 
 		MaxTokens:   ag.MaxTokens,
 		Temperature: ag.Temperature,
 	}
-	events, err := ag.Client.Stream(ctx, req)
+	// The guard starts before the request is sent: a provider that
+	// never answers the POST at all is the case that looks most like a
+	// frozen window, and it is the one the socket timeout alone would
+	// hold open for minutes.
+	live, stop := idleGuard(ctx, streamIdle)
+	defer stop()
+	tracef("turn %d: POST model=%s msgs=%d", turn, ag.Model, len(req.Messages))
+	events, err := ag.Client.Stream(live, req)
 	if err != nil {
+		tracef("turn %d: stream refused: %v", turn, err)
+		if live.Err() != nil && ctx.Err() == nil {
+			return "", errStreamIdle{d: streamIdle}
+		}
 		return "", err
 	}
+	health := StreamHealth{}
+	start := time.Now()
 	var b strings.Builder
 	for ev := range events {
 		if ev.Err != nil {
+			ag.last = &health
 			return b.String(), ev.Err
 		}
 		if ev.Done {
 			break
 		}
+		if health.Deltas == 0 {
+			tracef("turn %d: first delta after %s", turn, time.Since(start).Round(time.Millisecond))
+		}
 		b.WriteString(ev.Delta)
+		health.Deltas++
+		health.Bytes += len(ev.Delta)
 		ag.emit(Event{Kind: EventDelta, Delta: ev.Delta, Turn: turn})
+	}
+	health.Elapsed = time.Since(start)
+	tracef("turn %d: stream ended: %s", turn, health)
+	ag.last = &health
+	if err := live.Err(); err != nil && health.Bytes == 0 {
+		return "", errStreamIdle{d: streamIdle}
+	}
+	if health.Empty() {
+		// Nothing at all came back: say so, rather than showing an
+		// empty reply that reads as a hang.
+		return "", ErrNoReply
 	}
 	return b.String(), nil
 }
@@ -207,6 +241,7 @@ func (ag *Agent) execute(ctx context.Context, cmd string, turn int) (string, boo
 		ag.emit(Event{Kind: EventToolBlocked, Cmd: cmd, Text: "no terminal", Turn: turn})
 		return "", false
 	}
+	tracef("turn %d: run %q", turn, cmd)
 	ag.emit(Event{Kind: EventToolStart, Cmd: cmd, Turn: turn})
 	out, err := ag.Runner.Run(ctx, cmd, func(partial string) {
 		ag.emit(Event{Kind: EventToolOutput, Cmd: cmd, Output: partial, Partial: true, Turn: turn})
@@ -218,6 +253,7 @@ func (ag *Agent) execute(ctx context.Context, cmd string, turn int) (string, boo
 		}
 		out += "error: " + err.Error()
 	}
+	tracef("turn %d: done, %d bytes, err=%v", turn, len(out), err)
 	ag.emit(Event{Kind: EventToolOutput, Cmd: cmd, Output: out, Turn: turn})
 	return out, true
 }

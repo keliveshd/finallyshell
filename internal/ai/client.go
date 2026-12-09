@@ -137,12 +137,17 @@ func (b *clientBase) post(ctx context.Context, url string, headers map[string]st
 // readSSE decodes a Server-Sent-Events stream, calling handle for every
 // "data:" payload. An empty payload ends the stream.
 func readSSE(ctx context.Context, body io.ReadCloser, handle func(data []byte) (done bool, err error)) error {
+	// The context closes the body as it is cancelled: a provider that
+	// opened the stream and then went silent holds a blocked read, and
+	// Cancel only reaches that read when the body underneath is closed.
+	stop := context.AfterFunc(ctx, func() { body.Close() })
+	defer stop()
 	defer body.Close()
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		line := strings.TrimSuffix(scanner.Text(), "\r")
 		if !strings.HasPrefix(line, "data:") {
@@ -161,9 +166,12 @@ func readSSE(ctx context.Context, body io.ReadCloser, handle func(data []byte) (
 		}
 	}
 	if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return err
 	}
-	return nil
+	return ctx.Err()
 }
 
 // joinErrors reports the first error of the events, "" for none.

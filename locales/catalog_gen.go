@@ -11574,6 +11574,16 @@ func (msgs Messages) AiMissingKey() string {
 	return Catalog.Format(msgs.locale, "aiMissingKey", nil)
 }
 
+// AiErrorNoReply says "The provider closed the stream without a reply ({health})."
+// in the language the app shows.
+func AiErrorNoReply(health string) string { return In(i18n.Locale()).AiErrorNoReply(health) }
+
+// AiErrorNoReply says "The provider closed the stream without a reply ({health})."
+// in the language of msgs.
+func (msgs Messages) AiErrorNoReply(health string) string {
+	return Catalog.Format(msgs.locale, "aiErrorNoReply", map[string]any{"health": health})
+}
+
 // AiErrorDNS says "Cannot resolve {host}: check this machine's DNS, the hosts file, or whether the network is reachable."
 // in the language the app shows.
 func AiErrorDNS(host string) string { return In(i18n.Locale()).AiErrorDNS(host) }

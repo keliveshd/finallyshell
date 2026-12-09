@@ -71,6 +71,20 @@ type aiState struct {
 	modelsFrom string // the provider the list was fetched for
 	modelsBusy bool
 	modelsErr  error
+
+	// pending is the reply text the agent has streamed but the UI has
+	// not shown yet, and flushing says a frame is already on its way to
+	// show it. A provider can send deltas faster than a frame can be
+	// drawn; posting one redraw per delta then queues work faster than
+	// the UI thread drains it and the window stops responding, so the
+	// deltas are collected and one redraw follows.
+	pending  string
+	flushing bool
+	mu       sync.Mutex // guards pending and flushing, written from the agent's goroutine
+
+	// Stream health of the turn in flight, for the line shown when it
+	// ends with nothing.
+	streamHealth string
 }
 
 // panelMessages are the messages the transcript shows.
@@ -338,15 +352,33 @@ func (a *App) sendAI() {
 			}
 		}
 		ag.OnEvent = func(ev ai.Event) {
+			// A delta is text: it is shown with the next frame, not
+			// with a frame of its own, or a fast provider queues more
+			// redraws than the window can draw.
+			if ev.Kind == ai.EventDelta {
+				a.pushDelta(chat, ev.Delta)
+				return
+			}
 			a.post(func() { a.aiEvent(chat, ev) })
 		}
 		msgs, runErr := ag.Run(ctx, history, text)
+		health := ag.Health()
 		a.post(func() {
+			// The whole reply came with the last event: anything still
+			// pending is a duplicate of it.
+			q.mu.Lock()
+			q.pending = ""
+			q.flushing = false
+			q.mu.Unlock()
 			q.busy = false
 			q.cancel = nil
 			q.live = nil
 			q.stream = ""
-			if runErr != nil && !errors.Is(runErr, context.Canceled) {
+			q.streamHealth = health.String()
+			switch {
+			case errors.Is(runErr, ai.ErrNoReply):
+				q.err = errors.New(locales.AiErrorNoReply(q.streamHealth))
+			case runErr != nil && !errors.Is(runErr, context.Canceled):
 				q.err = aiError(runErr)
 			}
 			ai.SetMessages(chat, msgs)
@@ -355,6 +387,46 @@ func (a *App) sendAI() {
 			a.redraw()
 		})
 	})
+}
+
+// pushDelta takes reply text from the agent's goroutine and asks for one
+// frame to show it, however many deltas arrive meanwhile. Called from
+// the agent's goroutine.
+func (a *App) pushDelta(chat *ai.Session, text string) {
+	if text == "" {
+		return
+	}
+	q := &a.aiUI
+	q.mu.Lock()
+	q.pending += text
+	if q.flushing {
+		q.mu.Unlock()
+		return
+	}
+	q.flushing = true
+	q.mu.Unlock()
+	a.post(func() { a.flushDelta(chat) })
+}
+
+// flushDelta shows the text that arrived since the last frame, and lets
+// the next delta ask for another one. Runs on the UI thread.
+func (a *App) flushDelta(chat *ai.Session) {
+	q := &a.aiUI
+	q.mu.Lock()
+	text := q.pending
+	q.pending = ""
+	q.flushing = false
+	q.mu.Unlock()
+	if text == "" || chat != q.chat {
+		return
+	}
+	q.stream += text
+	if q.live == nil {
+		q.live = &ai.Message{Role: ai.RoleAssistant, At: time.Now()}
+	}
+	q.live.Content = q.stream
+	q.scroll.Y = math.MaxFloat32
+	a.redraw()
 }
 
 // aiEvent applies one step of a run to the chat.
