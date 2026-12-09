@@ -1913,6 +1913,7 @@
   "aiCancel": "Cancel",
   "aiThinking": "Thinking…",
   "aiMissingKey": "No API key yet: set one in Options → AI.",
+  "aiErrorDNS": "Cannot resolve {host}: check this machine's DNS, the hosts file, or whether the network is reachable.",
   "aiSaveKey": "Save",
   "aiKeySaved": "A key is saved. Type a new one to replace it.",
   "aiFetchModels": "Fetch models",

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -216,6 +217,29 @@ func (a *App) aiClient(then func(client ai.Client, model string, err error)) {
 // aiSecretKey is the credential store's key of p's API key.
 func aiSecretKey(p ai.ProviderID) string { return "ai/" + string(p) }
 
+// errAIDNS is a request that failed because this machine could not
+// resolve the provider's name: the one failure the user has to fix
+// outside the app, so it says what to check.
+type errAIDNS struct{ host string }
+
+func (e errAIDNS) Error() string {
+	host := e.host
+	if host == "" {
+		host = "?"
+	}
+	return locales.AiErrorDNS(host)
+}
+
+// aiError explains err where it can: an unresolvable name is the case
+// worth a sentence, the rest is shown as it came.
+func aiError(err error) error {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return errAIDNS{host: dnsErr.Name}
+	}
+	return err
+}
+
 // errAINoKey is the error of a chat with no API key.
 type errAINoKey struct{ provider string }
 
@@ -323,7 +347,7 @@ func (a *App) sendAI() {
 			q.live = nil
 			q.stream = ""
 			if runErr != nil && !errors.Is(runErr, context.Canceled) {
-				q.err = runErr
+				q.err = aiError(runErr)
 			}
 			ai.SetMessages(chat, msgs)
 			q.scroll.Y = math.MaxFloat32
@@ -627,8 +651,15 @@ func (a *App) aiOptionsPage(c *ui.Context) {
 			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				model := s.AIModel
-				in := ui.TextInput(c, &model).Placeholder(placeholder).Width(320)
-				if in.Changed() {
+				// Once the provider has answered with its models, the
+				// field is a combobox over them: type to filter, or pick
+				// from the drop-down. Before that there is nothing to
+				// drop down, so it is a plain field.
+				if models := a.aiUI.models; len(models) > 0 {
+					if ui.Combobox(c, &model, models).Placeholder(placeholder).Width(320).Changed() {
+						a.changeSettings(func() { s.AIModel = strings.TrimSpace(model) })
+					}
+				} else if ui.TextInput(c, &model).Placeholder(placeholder).Width(320).Changed() {
 					a.changeSettings(func() { s.AIModel = strings.TrimSpace(model) })
 				}
 				label := locales.AiFetchModels()
@@ -641,17 +672,6 @@ func (a *App) aiOptionsPage(c *ui.Context) {
 			})
 			if err := a.aiUI.modelsErr; err != nil {
 				widgets.Muted(c, err.Error()).FontSize(12)
-			}
-			// The list the provider answered with: a picker, once it
-			// has one, beside the field that still takes a typed name.
-			if len(a.aiUI.models) > 0 {
-				picked := s.AIModel
-				if picked == "" {
-					picked = a.aiUI.models[0]
-				}
-				if ui.Select(c, &picked, a.aiUI.models).Width(320).Changed() {
-					a.changeSettings(func() { s.AIModel = strings.TrimSpace(picked) })
-				}
 			}
 		})
 		ui.Field(c, locales.OptionAIBaseURL(), func() {
@@ -804,7 +824,7 @@ func (a *App) fetchAIModels() {
 				switch {
 				case err != nil:
 					q.models = nil
-					q.modelsErr = err
+					q.modelsErr = aiError(err)
 				case len(models) == 0:
 					q.models = nil
 					q.modelsErr = errAINoModels{}

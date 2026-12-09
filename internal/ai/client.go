@@ -73,6 +73,41 @@ func newClientBase(baseURL, apiKey string) clientBase {
 	}
 }
 
+// basesFor are the base URLs to try for one API: the one given, then the
+// same with /v1 added when it lacks it. Relay gateways put their API on
+// either side of /v1, and typing "...:22443" for "...:22443/v1" is an
+// easy mistake to make, so a 404 on the first is retried on the second.
+func basesFor(base string) []string {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if base == "" {
+		return []string{""}
+	}
+	if strings.HasSuffix(base, "/v1") {
+		return []string{base}
+	}
+	return []string{base, base + "/v1"}
+}
+
+// postPath starts a streaming POST at path, retrying it under /v1 when the
+// base URL lacks one and the first answer is 404.
+func (b *clientBase) postPath(ctx context.Context, path string, headers map[string]string, body any) (io.ReadCloser, error) {
+	var first error
+	for _, base := range basesFor(b.baseURL) {
+		rc, err := b.post(ctx, base+path, headers, body)
+		if err == nil {
+			return rc, nil
+		}
+		if first == nil {
+			first = err
+		}
+		var he *HTTPError
+		if !errors.As(err, &he) || he.Status != http.StatusNotFound {
+			return nil, err
+		}
+	}
+	return nil, first
+}
+
 // post starts a streaming POST request and returns the body on success.
 func (b *clientBase) post(ctx context.Context, url string, headers map[string]string, body any) (io.ReadCloser, error) {
 	data, err := json.Marshal(body)

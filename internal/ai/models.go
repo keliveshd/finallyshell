@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,12 +20,33 @@ import (
 // query. A provider that answers something else fails with the status
 // and a snippet, as a chat does.
 func ListModels(ctx context.Context, style ProviderStyle, baseURL, apiKey string) ([]string, error) {
-	base := strings.TrimRight(baseURL, "/")
-	if base == "" {
+	if strings.TrimSpace(baseURL) == "" {
 		return nil, fmt.Errorf("no API base URL")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+
+	// The first base that answers is the one the chat uses too, since a
+	// 404 on the first is retried under /v1 there in the same way.
+	var first error
+	for _, base := range basesFor(baseURL) {
+		out, err := listModelsAt(ctx, style, base, apiKey)
+		if err == nil {
+			return out, nil
+		}
+		if first == nil {
+			first = err
+		}
+		var he *HTTPError
+		if !errors.As(err, &he) || he.Status != http.StatusNotFound {
+			return nil, err
+		}
+	}
+	return nil, first
+}
+
+// listModelsAt asks one base URL for the model list.
+func listModelsAt(ctx context.Context, style ProviderStyle, base, apiKey string) ([]string, error) {
 
 	var (
 		req *http.Request

@@ -2,12 +2,17 @@ package app
 
 import (
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"finallyshell/internal/ai"
 	"finallyshell/locales"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // The key field keeps what is typed across frames: the options page is a
@@ -97,14 +102,18 @@ func TestAIFetchModels(t *testing.T) {
 	}
 	saveShot(t, tt, "options-ai-models-en.png")
 
-	// The picker is drawn with the list; it opens on a click, and
-	// picking writes the setting.
-	if err := tt.Click("gpt-4o"); err != nil {
-		t.Fatalf("the picker does not show %q: %v", "gpt-4o", err)
-	}
-	if err := tt.Click("gpt-4o-mini"); err != nil {
+	// The field is a drop-down over the list: typing filters it, and the
+	// arrow keys with Enter choose.
+	if err := tt.Click(locales.OptionAIModel()); err != nil {
 		t.Fatal(err)
 	}
+	tt.Type("gpt-4o-mini")
+	tt.Frame()
+	if !tt.HasText("gpt-4o-mini") {
+		t.Fatalf("the drop-down does not list the models; texts %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if got := a.settings.AIModel; got != "gpt-4o-mini" {
 		t.Fatalf("AIModel is %q", got)
@@ -138,5 +147,25 @@ func TestAIFetchModelsReportsTheError(t *testing.T) {
 	}
 	if !tt.HasText(a.aiUI.modelsErr.Error()) {
 		t.Errorf("the page does not show %q; texts %q", a.aiUI.modelsErr.Error(), tt.Texts())
+	}
+}
+
+// A name this machine cannot resolve says so, with the host, instead of
+// the resolver's own sentence.
+func TestAIErrorExplainsDNS(t *testing.T) {
+	err := aiError(&net.DNSError{Err: "no such host", Name: "relay.example", IsNotFound: true})
+	if !strings.Contains(err.Error(), "relay.example") {
+		t.Fatalf("the message does not name the host: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), locales.AiErrorDNS("relay.example")) {
+		t.Fatalf("the message is %q", err.Error())
+	}
+	// Anything else is passed through unchanged.
+	other := io.EOF
+	if got := aiError(other); got != other {
+		t.Fatalf("aiError rewrote %v as %v", other, got)
+	}
+	if aiError(nil) != nil {
+		t.Fatal("aiError(nil) is not nil")
 	}
 }

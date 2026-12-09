@@ -46,7 +46,7 @@ func (c *openAIClient) Stream(ctx context.Context, req Request) (<-chan StreamEv
 		temp := req.Temperature
 		body.Temperature = &temp
 	}
-	rc, err := c.post(ctx, c.baseURL+"/chat/completions", map[string]string{
+	rc, err := c.postPath(ctx, "/chat/completions", map[string]string{
 		"Authorization": "Bearer " + c.apiKey,
 		"Accept":        "text/event-stream",
 	}, body)

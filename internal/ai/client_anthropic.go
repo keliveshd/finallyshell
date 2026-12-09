@@ -50,7 +50,7 @@ func (c *anthropicClient) Stream(ctx context.Context, req Request) (<-chan Strea
 		temp := req.Temperature
 		body.Temperature = &temp
 	}
-	rc, err := c.post(ctx, c.baseURL+"/messages", map[string]string{
+	rc, err := c.postPath(ctx, "/messages", map[string]string{
 		"x-api-key":         c.apiKey,
 		"anthropic-version": "2023-06-01",
 		"Accept":            "text/event-stream",

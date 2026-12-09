@@ -1142,6 +1142,7 @@
   "aiCancel": "取消",
   "aiThinking": "思考中…",
   "aiMissingKey": "还没有 API 密钥：到「选项 → AI」里设置。",
+  "aiErrorDNS": "解析不到域名 {host}：检查本机 DNS、hosts 文件，或网络/内网是否可达。",
   "aiSaveKey": "保存",
   "aiKeySaved": "已保存密钥；输入新的可替换它。",
   "aiFetchModels": "获取模型",

@@ -11574,6 +11574,16 @@ func (msgs Messages) AiMissingKey() string {
 	return Catalog.Format(msgs.locale, "aiMissingKey", nil)
 }
 
+// AiErrorDNS says "Cannot resolve {host}: check this machine's DNS, the hosts file, or whether the network is reachable."
+// in the language the app shows.
+func AiErrorDNS(host string) string { return In(i18n.Locale()).AiErrorDNS(host) }
+
+// AiErrorDNS says "Cannot resolve {host}: check this machine's DNS, the hosts file, or whether the network is reachable."
+// in the language of msgs.
+func (msgs Messages) AiErrorDNS(host string) string {
+	return Catalog.Format(msgs.locale, "aiErrorDNS", map[string]any{"host": host})
+}
+
 // AiSaveKey says "Save"
 // in the language the app shows.
 func AiSaveKey() string { return In(i18n.Locale()).AiSaveKey() }
