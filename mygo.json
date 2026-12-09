@@ -2,7 +2,7 @@
   "name": "Finallyshell",
   "identifier": "dev.finallyshell.app",
   "icon": "resources/icon.png",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "out": "build",
   "i18n": {
     "dir": "locales",
