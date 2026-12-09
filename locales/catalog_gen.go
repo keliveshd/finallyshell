@@ -11413,3 +11413,263 @@ func ConnectSelectedBody() string { return In(i18n.Locale()).ConnectSelectedBody
 func (msgs Messages) ConnectSelectedBody() string {
 	return Catalog.Format(msgs.locale, "connectSelectedBody", nil)
 }
+
+// TabAI says "AI"
+// in the language the app shows.
+func TabAI() string { return In(i18n.Locale()).TabAI() }
+
+// TabAI says "AI"
+// in the language of msgs.
+func (msgs Messages) TabAI() string {
+	return Catalog.Format(msgs.locale, "tabAI", nil)
+}
+
+// AiHint says "Ask the assistant about the open session: it can read the output of the commands it runs."
+// in the language the app shows.
+func AiHint() string { return In(i18n.Locale()).AiHint() }
+
+// AiHint says "Ask the assistant about the open session: it can read the output of the commands it runs."
+// in the language of msgs.
+func (msgs Messages) AiHint() string {
+	return Catalog.Format(msgs.locale, "aiHint", nil)
+}
+
+// AiNewChat says "New chat"
+// in the language the app shows.
+func AiNewChat() string { return In(i18n.Locale()).AiNewChat() }
+
+// AiNewChat says "New chat"
+// in the language of msgs.
+func (msgs Messages) AiNewChat() string {
+	return Catalog.Format(msgs.locale, "aiNewChat", nil)
+}
+
+// AiInputPlaceholder says "Ask the assistant…  (Enter to send)"
+// in the language the app shows.
+func AiInputPlaceholder() string { return In(i18n.Locale()).AiInputPlaceholder() }
+
+// AiInputPlaceholder says "Ask the assistant…  (Enter to send)"
+// in the language of msgs.
+func (msgs Messages) AiInputPlaceholder() string {
+	return Catalog.Format(msgs.locale, "aiInputPlaceholder", nil)
+}
+
+// AiSend says "Send"
+// in the language the app shows.
+func AiSend() string { return In(i18n.Locale()).AiSend() }
+
+// AiSend says "Send"
+// in the language of msgs.
+func (msgs Messages) AiSend() string {
+	return Catalog.Format(msgs.locale, "aiSend", nil)
+}
+
+// AiModeObserver says "Answer only"
+// in the language the app shows.
+func AiModeObserver() string { return In(i18n.Locale()).AiModeObserver() }
+
+// AiModeObserver says "Answer only"
+// in the language of msgs.
+func (msgs Messages) AiModeObserver() string {
+	return Catalog.Format(msgs.locale, "aiModeObserver", nil)
+}
+
+// AiModeConfirm says "Ask first"
+// in the language the app shows.
+func AiModeConfirm() string { return In(i18n.Locale()).AiModeConfirm() }
+
+// AiModeConfirm says "Ask first"
+// in the language of msgs.
+func (msgs Messages) AiModeConfirm() string {
+	return Catalog.Format(msgs.locale, "aiModeConfirm", nil)
+}
+
+// AiModeAuto says "Auto-run"
+// in the language the app shows.
+func AiModeAuto() string { return In(i18n.Locale()).AiModeAuto() }
+
+// AiModeAuto says "Auto-run"
+// in the language of msgs.
+func (msgs Messages) AiModeAuto() string {
+	return Catalog.Format(msgs.locale, "aiModeAuto", nil)
+}
+
+// AiYou says "You"
+// in the language the app shows.
+func AiYou() string { return In(i18n.Locale()).AiYou() }
+
+// AiYou says "You"
+// in the language of msgs.
+func (msgs Messages) AiYou() string {
+	return Catalog.Format(msgs.locale, "aiYou", nil)
+}
+
+// AiAssistant says "Assistant"
+// in the language the app shows.
+func AiAssistant() string { return In(i18n.Locale()).AiAssistant() }
+
+// AiAssistant says "Assistant"
+// in the language of msgs.
+func (msgs Messages) AiAssistant() string {
+	return Catalog.Format(msgs.locale, "aiAssistant", nil)
+}
+
+// AiToolOutput says "Output"
+// in the language the app shows.
+func AiToolOutput() string { return In(i18n.Locale()).AiToolOutput() }
+
+// AiToolOutput says "Output"
+// in the language of msgs.
+func (msgs Messages) AiToolOutput() string {
+	return Catalog.Format(msgs.locale, "aiToolOutput", nil)
+}
+
+// AiConfirm says "Run this command?"
+// in the language the app shows.
+func AiConfirm() string { return In(i18n.Locale()).AiConfirm() }
+
+// AiConfirm says "Run this command?"
+// in the language of msgs.
+func (msgs Messages) AiConfirm() string {
+	return Catalog.Format(msgs.locale, "aiConfirm", nil)
+}
+
+// AiRun says "Run"
+// in the language the app shows.
+func AiRun() string { return In(i18n.Locale()).AiRun() }
+
+// AiRun says "Run"
+// in the language of msgs.
+func (msgs Messages) AiRun() string {
+	return Catalog.Format(msgs.locale, "aiRun", nil)
+}
+
+// AiCancel says "Cancel"
+// in the language the app shows.
+func AiCancel() string { return In(i18n.Locale()).AiCancel() }
+
+// AiCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) AiCancel() string {
+	return Catalog.Format(msgs.locale, "aiCancel", nil)
+}
+
+// AiThinking says "Thinking…"
+// in the language the app shows.
+func AiThinking() string { return In(i18n.Locale()).AiThinking() }
+
+// AiThinking says "Thinking…"
+// in the language of msgs.
+func (msgs Messages) AiThinking() string {
+	return Catalog.Format(msgs.locale, "aiThinking", nil)
+}
+
+// AiMissingKey says "No API key yet: set one in Options → AI."
+// in the language the app shows.
+func AiMissingKey() string { return In(i18n.Locale()).AiMissingKey() }
+
+// AiMissingKey says "No API key yet: set one in Options → AI."
+// in the language of msgs.
+func (msgs Messages) AiMissingKey() string {
+	return Catalog.Format(msgs.locale, "aiMissingKey", nil)
+}
+
+// AiNoSession says "No session is open: pick a tab or a row first."
+// in the language the app shows.
+func AiNoSession() string { return In(i18n.Locale()).AiNoSession() }
+
+// AiNoSession says "No session is open: pick a tab or a row first."
+// in the language of msgs.
+func (msgs Messages) AiNoSession() string {
+	return Catalog.Format(msgs.locale, "aiNoSession", nil)
+}
+
+// OptionsAI says "AI"
+// in the language the app shows.
+func OptionsAI() string { return In(i18n.Locale()).OptionsAI() }
+
+// OptionsAI says "AI"
+// in the language of msgs.
+func (msgs Messages) OptionsAI() string {
+	return Catalog.Format(msgs.locale, "optionsAI", nil)
+}
+
+// OptionAIProvider says "Provider"
+// in the language the app shows.
+func OptionAIProvider() string { return In(i18n.Locale()).OptionAIProvider() }
+
+// OptionAIProvider says "Provider"
+// in the language of msgs.
+func (msgs Messages) OptionAIProvider() string {
+	return Catalog.Format(msgs.locale, "optionAIProvider", nil)
+}
+
+// OptionAIModel says "Model"
+// in the language the app shows.
+func OptionAIModel() string { return In(i18n.Locale()).OptionAIModel() }
+
+// OptionAIModel says "Model"
+// in the language of msgs.
+func (msgs Messages) OptionAIModel() string {
+	return Catalog.Format(msgs.locale, "optionAIModel", nil)
+}
+
+// OptionAIBaseURL says "API base URL"
+// in the language the app shows.
+func OptionAIBaseURL() string { return In(i18n.Locale()).OptionAIBaseURL() }
+
+// OptionAIBaseURL says "API base URL"
+// in the language of msgs.
+func (msgs Messages) OptionAIBaseURL() string {
+	return Catalog.Format(msgs.locale, "optionAIBaseURL", nil)
+}
+
+// OptionAIPermission says "Permission"
+// in the language the app shows.
+func OptionAIPermission() string { return In(i18n.Locale()).OptionAIPermission() }
+
+// OptionAIPermission says "Permission"
+// in the language of msgs.
+func (msgs Messages) OptionAIPermission() string {
+	return Catalog.Format(msgs.locale, "optionAIPermission", nil)
+}
+
+// OptionAIMaxTokens says "Reply token limit"
+// in the language the app shows.
+func OptionAIMaxTokens() string { return In(i18n.Locale()).OptionAIMaxTokens() }
+
+// OptionAIMaxTokens says "Reply token limit"
+// in the language of msgs.
+func (msgs Messages) OptionAIMaxTokens() string {
+	return Catalog.Format(msgs.locale, "optionAIMaxTokens", nil)
+}
+
+// OptionAIKey says "API key"
+// in the language the app shows.
+func OptionAIKey() string { return In(i18n.Locale()).OptionAIKey() }
+
+// OptionAIKey says "API key"
+// in the language of msgs.
+func (msgs Messages) OptionAIKey() string {
+	return Catalog.Format(msgs.locale, "optionAIKey", nil)
+}
+
+// OptionAIKeyNote says "Kept in the system's credential store, never in the settings file."
+// in the language the app shows.
+func OptionAIKeyNote() string { return In(i18n.Locale()).OptionAIKeyNote() }
+
+// OptionAIKeyNote says "Kept in the system's credential store, never in the settings file."
+// in the language of msgs.
+func (msgs Messages) OptionAIKeyNote() string {
+	return Catalog.Format(msgs.locale, "optionAIKeyNote", nil)
+}
+
+// OptionAINote says "The assistant answers in the AI tab of the bottom panel."
+// in the language the app shows.
+func OptionAINote() string { return In(i18n.Locale()).OptionAINote() }
+
+// OptionAINote says "The assistant answers in the AI tab of the bottom panel."
+// in the language of msgs.
+func (msgs Messages) OptionAINote() string {
+	return Catalog.Format(msgs.locale, "optionAINote", nil)
+}

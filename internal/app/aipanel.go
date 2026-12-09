@@ -205,7 +205,7 @@ func aiSecretKey(p ai.ProviderID) string { return "ai/" + string(p) }
 // errAINoKey is the error of a chat with no API key.
 type errAINoKey struct{ provider string }
 
-func (e errAINoKey) Error() string { return locales.AIMissingKey() }
+func (e errAINoKey) Error() string { return locales.AiMissingKey() }
 
 // aiMode is the permission mode the settings have.
 func (a *App) aiMode() ai.PermissionMode {
@@ -221,7 +221,7 @@ func (a *App) aiMode() ai.PermissionMode {
 func (a *App) aiPrompt() string {
 	s := a.aiSession()
 	if s == nil || s.isNewTab() {
-		return locales.AINoSession()
+		return locales.AiNoSession()
 	}
 	var b strings.Builder
 	if s.Host != nil {
@@ -357,9 +357,9 @@ func (a *App) aiEvent(chat *ai.Session, ev ai.Event) {
 		why := ev.Text
 		switch why {
 		case "observer":
-			why = locales.AIModeObserver()
+			why = locales.AiModeObserver()
 		case "declined":
-			why = locales.AICancel()
+			why = locales.AiCancel()
 		}
 		chat.Append(&ai.Message{Role: ai.RoleTool, Content: "$ " + ev.Cmd + "\n(" + why + ")", Done: true, At: time.Now()})
 	case ai.EventError:
@@ -430,7 +430,7 @@ func (a *App) aiHeader(c *ui.Context) {
 		if q.busy {
 			ui.Spinner(c)
 		}
-		if widgets.IconButton(c, "plus", locales.AINewChat()).Size(22, 22).Clicked() {
+		if widgets.IconButton(c, "plus", locales.AiNewChat()).Size(22, 22).Clicked() {
 			a.newAIChat()
 		}
 	})
@@ -441,12 +441,12 @@ func (a *App) aiConfirmBanner(c *ui.Context) {
 	q := &a.aiUI
 	ui.Row(c.Key("ai-confirm")).Gap(8).Padding(5, 8).AlignItems(ui.Center).Background(theme.Warning).Children(func() {
 		ui.Icon(c, icons.Get("triangle-alert")).FontSize(13).Shrink(0)
-		ui.Text(c, locales.AIConfirm()).FontSize(12).Shrink(0)
+		ui.Text(c, locales.AiConfirm()).FontSize(12).Shrink(0)
 		ui.Text(c, q.asking).Font("monospace").FontSize(11).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		if ui.PrimaryButton(c, locales.AIRun()).Clicked() {
+		if ui.PrimaryButton(c, locales.AiRun()).Clicked() {
 			a.answerAI(true)
 		}
-		if ui.Button(c, locales.AICancel()).Clicked() {
+		if ui.Button(c, locales.AiCancel()).Clicked() {
 			a.answerAI(false)
 		}
 	})
@@ -490,7 +490,7 @@ func (a *App) aiTranscript(c *ui.Context) {
 		if q.busy && q.live == nil && q.stream == "" {
 			ui.Row(c.Key("ai-thinking")).Gap(6).Padding(2, 4).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
-				ui.Text(c, locales.AIThinking()).FontSize(11).TextColor(theme.TextMuted)
+				ui.Text(c, locales.AiThinking()).FontSize(11).TextColor(theme.TextMuted)
 			})
 		}
 	})
@@ -499,12 +499,12 @@ func (a *App) aiTranscript(c *ui.Context) {
 // aiEmpty is the transcript before the first message.
 func (a *App) aiEmpty(c *ui.Context) {
 	ui.Column(c.Key("ai-empty")).Gap(6).Padding(8, 4).Children(func() {
-		ui.Text(c, locales.AIHint()).FontSize(12).TextColor(theme.TextMuted)
+		ui.Text(c, locales.AiHint()).FontSize(12).TextColor(theme.TextMuted)
 		p := ai.Get(ai.ProviderID(a.settings.AIProvider))
 		if p == nil {
 			p = &ai.Catalog[0]
 		}
-		ui.Text(c, fmt.Sprintf("%s · %s", p.Name, locales.AIModeObserver())).FontSize(11).TextColor(theme.TextMuted)
+		ui.Text(c, fmt.Sprintf("%s · %s", p.Name, locales.AiModeObserver())).FontSize(11).TextColor(theme.TextMuted)
 	})
 }
 
@@ -513,11 +513,11 @@ func (a *App) aiMessage(c *ui.Context, i int, m *ai.Message) {
 	who, color := "", theme.TextMuted
 	switch m.Role {
 	case ai.RoleUser:
-		who, color = locales.AIYou(), theme.Accent
+		who, color = locales.AiYou(), theme.Accent
 	case ai.RoleAssistant:
-		who, color = locales.AIAssistant(), theme.Accent
+		who, color = locales.AiAssistant(), theme.Accent
 	case ai.RoleTool:
-		who, color = locales.AIToolOutput(), theme.TextMuted
+		who, color = locales.AiToolOutput(), theme.TextMuted
 	}
 	ui.Column(c.Key(fmt.Sprintf("ai-msg-%d", i))).Gap(2).Children(func() {
 		if who != "" {
@@ -537,22 +537,22 @@ func (a *App) aiMessage(c *ui.Context, i int, m *ai.Message) {
 // buttons.
 func (a *App) aiComposer(c *ui.Context) {
 	q := &a.aiUI
-	modes := []string{locales.AIModeObserver(), locales.AIModeConfirm(), locales.AIModeAuto()}
+	modes := []string{locales.AiModeObserver(), locales.AiModeConfirm(), locales.AiModeAuto()}
 	mode := max(slices.Index(modes, a.aiModeLabel()), 0)
 	ui.Row(c.Key("ai-composer")).Gap(6).Padding(6, 8).AlignItems(ui.Center).Children(func() {
 		if ui.Segmented(c, &mode, modes...).Changed() {
 			m := []string{config.AIPermissionObserver, config.AIPermissionConfirm, config.AIPermissionAuto}[mode]
 			a.changeSettings(func() { a.settings.AIPermission = m })
 		}
-		input := ui.TextInput(c, &q.input).Placeholder(locales.AIInputPlaceholder()).Grow(1).MinWidth(0)
+		input := ui.TextInput(c, &q.input).Placeholder(locales.AiInputPlaceholder()).Grow(1).MinWidth(0)
 		if q.busy {
-			if ui.Button(c, locales.AICancel()).Clicked() {
+			if ui.Button(c, locales.AiCancel()).Clicked() {
 				a.stopAI()
 				a.redraw()
 			}
 			return
 		}
-		send := ui.PrimaryButton(c, locales.AISend()).Disabled(strings.TrimSpace(q.input) == "")
+		send := ui.PrimaryButton(c, locales.AiSend()).Disabled(strings.TrimSpace(q.input) == "")
 		if send.Clicked() || input.Submitted() {
 			a.sendAI()
 		}
@@ -563,11 +563,11 @@ func (a *App) aiComposer(c *ui.Context) {
 func (a *App) aiModeLabel() string {
 	switch a.aiMode() {
 	case ai.ModeConfirm:
-		return locales.AIModeConfirm()
+		return locales.AiModeConfirm()
 	case ai.ModeAuto:
-		return locales.AIModeAuto()
+		return locales.AiModeAuto()
 	default:
-		return locales.AIModeObserver()
+		return locales.AiModeObserver()
 	}
 }
 
@@ -628,7 +628,7 @@ func (a *App) aiOptionsPage(c *ui.Context) {
 		})
 		ui.Field(c, locales.OptionAIPermission(), func() {
 			modes := []ai.PermissionMode{ai.ModeObserver, ai.ModeConfirm, ai.ModeAuto}
-			labels := []string{locales.AIModeObserver(), locales.AIModeConfirm(), locales.AIModeAuto()}
+			labels := []string{locales.AiModeObserver(), locales.AiModeConfirm(), locales.AiModeAuto()}
 			cur := a.aiMode()
 			var on int
 			for i, m := range modes {
@@ -676,12 +676,12 @@ func (a *App) aiKeyField(c *ui.Context) {
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		if a.secretsUnavailable() {
-			ui.Text(c, locales.AINoSession()).FontSize(12).TextColor(theme.TextMuted)
+			ui.Text(c, locales.AiNoSession()).FontSize(12).TextColor(theme.TextMuted)
 			return
 		}
 		value := ""
 		in := ui.TextInput(c, &value).Password().Width(320).Placeholder(locales.OptionAIKey())
-		if in.Submitted() || ui.PrimaryButton(c, locales.AIInputPlaceholder()).Clicked() {
+		if in.Submitted() || ui.PrimaryButton(c, locales.AiInputPlaceholder()).Clicked() {
 			key := strings.TrimSpace(value)
 			if key != "" {
 				a.setSecret(aiSecretKey(p.ID), key)

@@ -96,6 +96,10 @@ var (
 		"fileIconTheme", // only the themes every copy has: see portable
 		"filePathBreadcrumbs", "noFollowTerminalDir", "noAgentIcons",
 		"noCommandBar", "noCommandBarPaths", "noCommandBarHistory", "noCommandBarCommands", "noServerHistory",
+		// The AI tab's provider, model and how much it may run on its
+		// own. Its key is not a setting: it is in the credential store,
+		// which is not synced.
+		"aiProvider", "aiModel", "aiPermission", "aiMaxTokens",
 	}
 	localSettings = []string{
 		"sidebarWidth", "monitorPercent", "terminalPercent", "treeWidth",
@@ -109,6 +113,7 @@ var (
 		"commandEditorShown", "commandEditorWidth", "commandEditorPercent",
 		"commandEditorNoEnter", "commandEditorClear",
 		"termBackground", // a file in this device's config folder
+		"aiBaseURL",      // an endpoint of this device's own: a local proxy or a host only this network resolves
 		"localShell",     // a program of this device's, whose path differs on others
 		"sshAgent",       // this device's agent, a socket or pipe of its own
 		"downloadDir", "askDownloadDir",
