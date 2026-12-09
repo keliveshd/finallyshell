@@ -6,8 +6,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo"
 
 	"finallyshell/internal/ai"
 	"finallyshell/locales"
@@ -234,5 +238,26 @@ func TestAIThinkingLine(t *testing.T) {
 	got := aiThinkingLine(long)
 	if !strings.HasPrefix(got, "…") || len([]rune(got)) > aiThinkingTail+1 {
 		t.Fatalf("long = %q (%d runes)", got, len([]rune(got)))
+	}
+}
+
+// The dumper writes the goroutines, and why, to dump.log in the logs
+// folder: the file a frozen window is diagnosed from.
+func TestAIDumpWritesLog(t *testing.T) {
+	dir := t.TempDir()
+	mygo.App.SetPath(mygo.PathLogs, dir)
+	defer mygo.App.SetPath(mygo.PathLogs, "")
+
+	(&App{}).AIDump("test stall", "/tmp/trace.log")
+
+	raw, err := os.ReadFile(filepath.Join(dir, "dump.log"))
+	if err != nil {
+		t.Fatalf("dump.log: %v", err)
+	}
+	if !strings.Contains(string(raw), "test stall") || !strings.Contains(string(raw), "goroutine ") {
+		t.Fatalf("dump.log = %q", raw)
+	}
+	if !strings.Contains(string(raw), "ai trace: /tmp/trace.log") {
+		t.Fatalf("trace path missing: %q", raw)
 	}
 }

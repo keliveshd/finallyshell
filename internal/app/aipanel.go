@@ -1036,13 +1036,19 @@ func (a *App) WatchMainThread() {
 		for {
 			ran := make(chan struct{})
 			start := time.Now()
-			a.post(func() { close(ran) })
+			// RunOnMain, not Post: the probe redraws nothing, so a
+			// waiting app draws no frames it has no reason to draw.
+			go func() {
+				mygo.RunOnMain(func() { close(ran) })
+			}()
 			select {
 			case <-ran:
 			case <-time.After(mainStall):
-				a.AIDump(fmt.Sprintf("the main thread ran no posted work for %s",
+				a.AIDump(fmt.Sprintf("the main thread has been wedged for over %s",
 					time.Since(start).Round(time.Second)), os.Getenv("FINALLYSHELL_AI_LOG"))
-				<-ran // it is back: measure again from here, at once
+				// Do not wait for the thread: the next round measures
+				// again, and the dump already names it.
+				go func() { <-ran }()
 			}
 			time.Sleep(mainProbeGap)
 		}
