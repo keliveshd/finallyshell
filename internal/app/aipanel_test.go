@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -259,5 +261,67 @@ func TestAIDumpWritesLog(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "ai trace: /tmp/trace.log") {
 		t.Fatalf("trace path missing: %q", raw)
+	}
+}
+
+// The confirmation must be asked on the main thread without the asking
+// goroutine waiting for that thread: a.post only queues the work, so the
+// agent's turn keeps going and the dialog appears with the next frame.
+// Before this, the agent posted from the UI thread itself and waited for a
+// frame it was blocking.
+func TestAIConfirmAsksWithoutBlockingOnUI(t *testing.T) {
+	a, p := testApp(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	answered := make(chan bool, 1)
+	go func() { answered <- a.aiAskConfirm(ctx, "rm -rf /tmp/x") }()
+
+	// The question arrives as one posted frame.
+	var posted func()
+	select {
+	case posted = <-p.posts:
+	case <-time.After(time.Second):
+		t.Fatal("the question was never posted to the UI thread")
+	}
+	posted()
+	if a.aiUI.asking != "rm -rf /tmp/x" {
+		t.Fatalf("asking = %q", a.aiUI.asking)
+	}
+	if a.aiUI.answering == nil {
+		t.Fatal("answering channel not set by the posted frame")
+	}
+	a.aiUI.answering <- true
+
+	select {
+	case ok := <-answered:
+		if !ok {
+			t.Fatal("the answer true was not delivered")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("aiAskConfirm did not return the answer")
+	}
+}
+
+// A window that never runs the posted frame must not hang the turn: the
+// question gives up and the turn is denied, so a wedged UI thread costs one
+// refused command rather than a frozen app.
+func TestAIConfirmGivesUpWhenTheWindowNeverAnswers(t *testing.T) {
+	a, _ := testApp(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	done := make(chan bool, 1)
+	go func() { done <- a.aiAskConfirm(ctx, "systemctl restart nginx") }()
+
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("a question nobody answered was taken as yes")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("aiAskConfirm waited for a window that never ran the frame")
 	}
 }

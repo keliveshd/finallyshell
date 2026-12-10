@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -327,6 +328,18 @@ func (a *App) sendAI() {
 	mode := a.aiMode()
 	prompt := a.aiPrompt()
 
+	// The client is read on the UI thread; the turn itself runs on a
+	// goroutine of its own. Running it here would read the whole HTTP
+	// stream, and wait for every confirmation, on the thread that draws:
+	// the window would freeze for as long as the model talks, and a
+	// confirmation could never be answered, because the frame that shows
+	// it cannot run while this call is inside Run.
+	var runner ai.Runner
+	if s := a.aiSession(); s != nil {
+		runner = &ai.SSHRunner{Client: s.client}
+	}
+	maxTokens := a.settings.AIMaxTokens
+
 	a.aiClient(func(client ai.Client, model string, err error) {
 		if err != nil {
 			q.busy = false
@@ -335,83 +348,103 @@ func (a *App) sendAI() {
 			a.redraw()
 			return
 		}
-		ag := &ai.Agent{
-			Client:      client,
-			Model:       model,
-			Mode:        mode,
-			Context:     prompt,
-			MaxTokens:   a.settings.AIMaxTokens,
-			Temperature: 0,
-			// A turn that stops advancing dumps the goroutines, or a
-			// frozen window leaves nothing to read.
-			Dump: func(why string) { a.AIDump(why, os.Getenv("FINALLYSHELL_AI_LOG")) },
-		}
-		if s := a.aiSession(); s != nil {
-			client := s.client
-			ag.Runner = &ai.SSHRunner{Client: client}
-		}
-		ag.Confirm = func(cmd string) bool {
-			answer := make(chan bool, 1)
+		go func() {
+			ag := &ai.Agent{
+				Client:      client,
+				Model:       model,
+				Mode:        mode,
+				Context:     prompt,
+				Runner:      runner,
+				MaxTokens:   maxTokens,
+				Temperature: 0,
+				// A turn that stops advancing dumps the goroutines, or a
+				// frozen window leaves nothing to read.
+				Dump: func(why string) { a.AIDump(why, os.Getenv("FINALLYSHELL_AI_LOG")) },
+				// Confirm asks the window and waits for the answer: the
+				// UI thread is free to draw the question, because the
+				// turn is not running on it.
+				Confirm: func(cmd string) bool { return a.aiAskConfirm(ctx, cmd) },
+			}
+			ag.OnEvent = func(ev ai.Event) {
+				// A delta is text: it is shown with the next frame,
+				// not with a frame of its own, or a fast provider
+				// queues more redraws than the window can draw.
+				if ev.Kind == ai.EventDelta {
+					a.pushDelta(chat, ev.Delta)
+					return
+				}
+				if ev.Kind == ai.EventThinking {
+					a.pushThinking(chat, ev.Delta)
+					return
+				}
+				a.post(func() { a.aiEvent(chat, ev) })
+			}
+			msgs, runErr := ag.Run(ctx, history, text)
+			health := ag.Health()
 			a.post(func() {
-				q.asking = cmd
-				q.answering = answer
+				// The whole reply came with the last event: anything
+				// still pending is a duplicate of it.
+				q.mu.Lock()
+				q.pending = ""
+				q.pendingThink = ""
+				q.flushing = false
+				q.mu.Unlock()
+				q.thinking = ""
+				q.busy = false
+				q.cancel = nil
+				q.live = nil
+				q.stream = ""
+				q.streamHealth = health.String()
+				switch {
+				case errors.Is(runErr, ai.ErrNoReply):
+					q.err = errors.New(locales.AiErrorNoReply(q.streamHealth))
+				case runErr != nil && !errors.Is(runErr, context.Canceled):
+					q.err = aiError(runErr)
+				}
+				ai.SetMessages(chat, msgs)
+				q.scroll.Y = math.MaxFloat32
+				a.saveAI()
 				a.redraw()
 			})
-			select {
-			case ok := <-answer:
-				return ok
-			case <-ctx.Done():
-				return false
-			case <-time.After(confirmWait):
-				// The window never showed the question: the UI thread
-				// is wedged, or the dialog was lost. Say so, rather
-				// than wait forever for an answer that cannot come.
-				a.AIDump("the confirmation dialog was never answered", os.Getenv("FINALLYSHELL_AI_LOG"))
-				return false
-			}
-		}
-		ag.OnEvent = func(ev ai.Event) {
-			// A delta is text: it is shown with the next frame, not
-			// with a frame of its own, or a fast provider queues more
-			// redraws than the window can draw.
-			if ev.Kind == ai.EventDelta {
-				a.pushDelta(chat, ev.Delta)
-				return
-			}
-			if ev.Kind == ai.EventThinking {
-				a.pushThinking(chat, ev.Delta)
-				return
-			}
-			a.post(func() { a.aiEvent(chat, ev) })
-		}
-		msgs, runErr := ag.Run(ctx, history, text)
-		health := ag.Health()
-		a.post(func() {
-			// The whole reply came with the last event: anything still
-			// pending is a duplicate of it.
-			q.mu.Lock()
-			q.pending = ""
-			q.pendingThink = ""
-			q.flushing = false
-			q.mu.Unlock()
-			q.thinking = ""
-			q.busy = false
-			q.cancel = nil
-			q.live = nil
-			q.stream = ""
-			q.streamHealth = health.String()
-			switch {
-			case errors.Is(runErr, ai.ErrNoReply):
-				q.err = errors.New(locales.AiErrorNoReply(q.streamHealth))
-			case runErr != nil && !errors.Is(runErr, context.Canceled):
-				q.err = aiError(runErr)
-			}
-			ai.SetMessages(chat, msgs)
-			q.scroll.Y = math.MaxFloat32
-			a.saveAI()
-			a.redraw()
-		})
+		}()
 	})
+}
+
+// aiAskConfirm asks the window whether cmd may run, and reports the answer
+// or false when the turn ends first. Called from the turn's goroutine: the
+// question is queued with a.post, which only feeds mygo's loop, so nothing
+// here waits for the UI thread to finish the frame it is running.
+func (a *App) aiAskConfirm(ctx context.Context, cmd string) bool {
+	answer := make(chan bool, 1)
+	posted := make(chan struct{})
+	go func() {
+		a.post(func() {
+			a.aiUI.asking = cmd
+			a.aiUI.answering = answer
+			a.redraw()
+			close(posted)
+		})
+	}()
+	select {
+	case <-posted:
+	case <-ctx.Done():
+		return false
+	case <-time.After(confirmWait):
+		a.AIDump("the confirmation never reached the window", os.Getenv("FINALLYSHELL_AI_LOG"))
+		return false
+	}
+	select {
+	case ok := <-answer:
+		return ok
+	case <-ctx.Done():
+		return false
+	case <-time.After(confirmWait):
+		// The window showed the question but nobody answered: the UI
+		// thread is wedged, or the banner was lost. Say so, rather than
+		// wait for an answer that cannot come.
+		a.AIDump("the confirmation dialog was never answered", os.Getenv("FINALLYSHELL_AI_LOG"))
+		return false
+	}
 }
 
 // pushDelta takes reply text from the agent's goroutine and asks for one
@@ -1021,6 +1054,9 @@ const (
 
 	mainStall    = 15 * time.Second
 	mainProbeGap = 5 * time.Second
+	// maxStallDumps is how many stacks one freeze is worth: the first
+	// catches it, the second says whether it is still the same wait.
+	maxStallDumps = 2
 	// confirmWait is how long a command waits for its confirmation before
 	// the turn treats it as denied: long enough to answer a dialog, short
 	// enough that a wedged window does not hang the turn all night.
@@ -1033,22 +1069,38 @@ const (
 // otherwise leave nothing to read.
 func (a *App) WatchMainThread() {
 	go func() {
+		var dumps atomic.Int64
 		for {
 			ran := make(chan struct{})
 			start := time.Now()
 			// RunOnMain, not Post: the probe redraws nothing, so a
 			// waiting app draws no frames it has no reason to draw.
 			go func() {
-				mygo.RunOnMain(func() { close(ran) })
+				mygo.RunOnMain(func() {
+					dumps.Store(0)
+					close(ran)
+				})
 			}()
 			select {
 			case <-ran:
 			case <-time.After(mainStall):
-				a.AIDump(fmt.Sprintf("the main thread has been wedged for over %s",
-					time.Since(start).Round(time.Second)), os.Getenv("FINALLYSHELL_AI_LOG"))
-				// Do not wait for the thread: the next round measures
-				// again, and the dump already names it.
-				go func() { <-ran }()
+				// Two dumps, not one: the first freeze of a turn also
+				// wedges the dump, so the next round comes while the
+				// thread is still stuck and shows whether the same
+				// stack is still the one holding it, or whether the
+				// first stack was a caller already unwound and the wait
+				// is somewhere else now.
+				n := dumps.Add(1)
+				if n > maxStallDumps {
+					go func() { <-ran }()
+				} else {
+					a.AIDump(fmt.Sprintf("the main thread has been wedged for over %s (dump %d of %d, stack of this goroutine at %s)",
+						time.Since(start).Round(time.Second), n, maxStallDumps,
+						time.Now().Format("15:04:05")), os.Getenv("FINALLYSHELL_AI_LOG"))
+					// Do not wait for the thread: the next round measures
+					// again, and the dump already names it.
+					go func() { <-ran }()
+				}
 			}
 			time.Sleep(mainProbeGap)
 		}
