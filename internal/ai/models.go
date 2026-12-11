@@ -54,7 +54,19 @@ func listModelsAt(ctx context.Context, style ProviderStyle, base, apiKey string)
 	)
 	switch style {
 	case StyleGoogle:
-		req, err = http.NewRequestWithContext(ctx, http.MethodGet, base+"/models?key="+url.QueryEscape(apiKey), nil)
+		// The list is under the version path, and Google's version is
+		// v1beta: a base that already ends in one, or in /v1beta, is
+		// used as it is rather than having a second version appended.
+		path := "/models?key=" + url.QueryEscape(apiKey)
+		switch {
+		case strings.HasSuffix(base, "/v1beta"):
+		case strings.HasSuffix(base, "/v1"):
+			base = strings.TrimSuffix(base, "/v1")
+			path = "/v1beta" + path
+		default:
+			path = "/v1beta" + path
+		}
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	default:
 		req, err = http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
 	}

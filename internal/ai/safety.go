@@ -30,8 +30,10 @@ type pattern struct {
 // patterns flag commands that destroy data or take a machine down. The
 // list is deliberately blunt — it warns, it does not try to be complete.
 var patterns = []pattern{
-	{regexp.MustCompile(`(?i)\brm\s+(-[a-z-]*\s+)*-[a-z]*[rf]`), RiskCaution, "recursive or forced delete"},
-	{regexp.MustCompile(`(?i)\brm\s+-[a-z]*[rf][a-z]*\s+/(\s|$)`), RiskDanger, "deletes the root directory"},
+	// Both spellings of a recursive or forced delete: -rf, -fr, --recursive,
+	// --force, and a long option with a value (--one-file-system).
+	{regexp.MustCompile(`(?i)\brm\b[^|;&]*\s(--(recursive|force|no-preserve-root)\b|-[a-z]*[rf])`), RiskCaution, "recursive or forced delete"},
+	{regexp.MustCompile(`(?i)\brm\b[^|;&]*\s(--recursive\b|-[a-z]*r[fr]*[a-z]*)[^|;&]*\s/(\s|$)`), RiskDanger, "deletes the root directory"},
 	{regexp.MustCompile(`(?i)\bmkfs(\.\w+)?\b`), RiskDanger, "formats a filesystem"},
 	{regexp.MustCompile(`(?i)\bdd\b.*\bof=/dev/(sd|nvme|hd|vd|mmcblk)`), RiskDanger, "overwrites a block device"},
 	{regexp.MustCompile(`(?i)>\s*/dev/(sd|nvme|hd|vd|mmcblk)`), RiskDanger, "writes to a block device"},

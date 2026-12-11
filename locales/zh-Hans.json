@@ -1159,5 +1159,28 @@
   "optionAIMaxTokens": "回复 token 上限",
   "optionAIKey": "API 密钥",
   "optionAIKeyNote": "存在系统密钥链里，不写进设置文件。",
-  "optionAINote": "助手在底部面板的 AI 页里回答。"
+  "optionAINote": "助手在底部面板的 AI 页里回答。",
+  "aiUntitled": "新会话",
+  "aiRename": "重命名会话",
+  "aiRenameHint": "会话标题",
+  "aiDelete": "删除",
+  "aiDeleteAsk": "删除这个会话",
+  "aiShowAll": "显示全部",
+  "aiCollapse": "收起",
+  "aiMore": "已折叠 {kb} KB",
+  "aiOlder": "已折叠更早的 {count} 条消息",
+  "@aiMore": {
+    "placeholders": {
+      "kb": {
+        "type": "int"
+      }
+    }
+  },
+  "@aiOlder": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

@@ -1930,5 +1930,28 @@
   "optionAIMaxTokens": "Reply token limit",
   "optionAIKey": "API key",
   "optionAIKeyNote": "Kept in the system's credential store, never in the settings file.",
-  "optionAINote": "The assistant answers in the AI tab of the bottom panel."
+  "optionAINote": "The assistant answers in the AI tab of the bottom panel.",
+  "aiUntitled": "New chat",
+  "aiRename": "Rename chat",
+  "aiRenameHint": "Chat title",
+  "aiDelete": "Delete",
+  "aiDeleteAsk": "Delete this chat",
+  "aiShowAll": "Show all",
+  "aiCollapse": "Collapse",
+  "aiMore": "{kb, plural, one {# KB hidden} other {# KB hidden}}",
+  "aiOlder": "{count, plural, one {1 earlier message folded} other {# earlier messages folded}}",
+  "@aiMore": {
+    "placeholders": {
+      "kb": {
+        "type": "int"
+      }
+    }
+  },
+  "@aiOlder": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

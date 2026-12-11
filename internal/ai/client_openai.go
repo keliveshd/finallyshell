@@ -80,19 +80,23 @@ func (c *openAIClient) Stream(ctx context.Context, req Request) (<-chan StreamEv
 			}
 			for _, choice := range chunk.Choices {
 				if text := choice.Delta.ReasoningContent; text != "" {
-					events <- StreamEvent{Reasoning: text}
+					if !send(ctx, events, StreamEvent{Reasoning: text}) {
+						return true, nil
+					}
 				}
 				if text := choice.Delta.Content; text != "" {
-					events <- StreamEvent{Delta: text}
+					if !send(ctx, events, StreamEvent{Delta: text}) {
+						return true, nil
+					}
 				}
 			}
 			return false, nil
 		})
 		if err != nil {
-			events <- StreamEvent{Err: err}
+			send(ctx, events, StreamEvent{Err: err})
 			return
 		}
-		events <- StreamEvent{Done: true}
+		send(ctx, events, StreamEvent{Done: true})
 	}()
 	return events, nil
 }
@@ -119,4 +123,17 @@ func openAIMessages(system string, msgs []Message) []openAIMessage {
 		out = append(out, openAIMessage{Role: role, Content: m.Content})
 	}
 	return out
+}
+
+// send hands ev to the reader, or gives up when the turn ends: a
+// consumer that stops reading (Stop, or the agent returning on an
+// error) must not leave this goroutine blocked on a send, holding the
+// HTTP body open behind it.
+func send(ctx context.Context, events chan<- StreamEvent, ev StreamEvent) bool {
+	select {
+	case events <- ev:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }

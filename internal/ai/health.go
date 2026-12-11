@@ -47,26 +47,40 @@ func (h StreamHealth) String() string {
 // deltas and bytes came, and how long it took. A caller that shows a
 // turn that ended with no reply uses it to say what the stream did.
 func (ag *Agent) Health() StreamHealth {
+	ag.lastMu.Lock()
+	defer ag.lastMu.Unlock()
 	if ag.last == nil {
 		return StreamHealth{}
 	}
 	return *ag.last
 }
 
+// setLast records what the last stream did, under the lock Health reads
+// it with: the panel asks while the turn may still be ending.
+func (ag *Agent) setLast(h StreamHealth) {
+	ag.lastMu.Lock()
+	ag.last = &h
+	ag.lastMu.Unlock()
+}
+
 // idleGuard cancels a context when nothing arrives for d, so a dead
 // stream cannot hold a turn open forever. The second return value
 // disarms it: a turn that finished in time calls it, and the context
 // then stays live until its parent ends.
-func idleGuard(ctx context.Context, d time.Duration) (context.Context, func()) {
+func idleGuard(ctx context.Context, d time.Duration) (context.Context, func(), func()) {
 	live, cancel := context.WithCancel(ctx)
 	t := time.AfterFunc(d, cancel)
-	return live, func() {
-		t.Stop()
+	// reset pushes the deadline out: every delta the turn reads calls it,
+	// so a guard is "nothing for d", not "d in all". Without it a long
+	// answer is cut at d however steadily it arrives.
+	reset := func() { t.Reset(d) }
+	disarm := func() {
 		// The timer may have fired between Stop and here: cancelling
 		// around it keeps the context's own cancellations intact, and
 		// stops the timer for good this time.
 		t.Stop()
 	}
+	return live, reset, disarm
 }
 
 // errStreamIdle is the error of a stream that went quiet.

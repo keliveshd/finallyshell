@@ -2,6 +2,24 @@
 
 Each version's notes, newest first, in English and Simplified Chinese. A release's notes on GitHub and in the app's update window are its section here; see [Releasing](docs/en/development.md#releasing).
 
+## 0.7.6
+
+### English
+
+- An AI assistant in the bottom panel: ask it about the server, and it answers with shell commands it runs in a local shell, showing what each one printed. Options › AI holds the provider (OpenAI, Anthropic, Gemini or any OpenAI-compatible endpoint), the endpoint, the key and the model; "Fetch models" fills the model list from the provider. Its key is kept in the system's credential store, not in the settings file.
+- Three permission modes: Observer shows the command it would run and runs nothing, Confirm runs each command once you allow it, and Auto runs them all but still asks before anything that deletes or writes outside the chat. A turn runs on its own goroutine, so a confirmation can be answered while the window stays responsive.
+- Chats are kept, one file per user, and the panel has a picker to switch between them, New chat, and Rename and Delete. Leaving a chat keeps it; a chat that was never used is dropped rather than filling the picker.
+- A reply that streams in is drawn once per frame instead of once per chunk: a model that sends faster than the window draws no longer queues work faster than it drains it. A long command output in the transcript is folded until it is asked for.
+- A reasoning model's notes are shown while the reply is still empty, so a slow first token reads as work rather than as a hang.
+
+### 简体中文
+
+- 底部面板新增 AI 助手：可以问它服务器上的事，它用 shell 命令回答并在本地 shell 里执行，把每条命令的输出展示出来。“选项 › AI”里设置提供方（OpenAI、Anthropic、Gemini 或任何兼容 OpenAI 的端点）、端点、密钥和模型；“获取模型”从提供方取回模型列表填进去。密钥存在系统凭据存储里，不写进设置文件。
+- 三种权限模式：“仅观察”只显示要执行的命令、不执行；“需确认”每条命令都要你允许；“自动化”全部执行，但删除、写文件这类操作仍会先问。一轮对话跑在自己的 goroutine 上，所以确认框弹出时窗口仍然可用。
+- 对话会保存下来，面板顶部可以在多个对话之间切换，也可以新建、重命名和删除。离开的对话会保留；从没说过话的对话不会留着占满列表。
+- 流式回复改为每帧画一次，而不是每来一段画一次：模型发得比窗口画得快时，也不会把重绘任务堆得比重绘还快。记录里很长的命令输出默认折叠，点开才展开。
+- 推理模型在还没有正文时显示它的思考过程，慢的第一个字不会再像是卡住。
+
 ## 0.6.0
 
 ### English

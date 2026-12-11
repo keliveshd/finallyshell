@@ -63,6 +63,17 @@ type aiState struct {
 	notice   string // a one-line note for the user
 	lastTurn int
 
+	// The sessions in the picker, and what the user is doing to one:
+	// renaming it, or asking to delete it. loading says the sessions
+	// are still being read, and expanded are the messages unfolded: a
+	// long command output is one text node the UI lays out every frame,
+	// so it is drawn folded until it is asked for.
+	loading    bool
+	renaming   bool
+	renameText string
+	confirmDel bool
+	expanded   map[int]bool
+
 	// The options page's own state: what is typed in the key field,
 	// whether a key is already kept, and the model list the provider
 	// answered with. It is here, not in a local of the page, because
@@ -108,8 +119,10 @@ func (q *aiState) panelMessages() []*ai.Message {
 	return q.chat.Messages
 }
 
-// aiLoading is the chat while the sessions are read.
-var aiLoading = sync.OnceValue(func() *ai.Session { return ai.StartSession() })
+// aiLoading is the chat the panel draws while the sessions are read: one
+// of its own each time, so that what was typed into it stays with the
+// read that drew it, and the next read does not find it in the list.
+func aiLoading() *ai.Session { return ai.StartSession() }
 
 // aiStore returns the store the chats are kept in, reading them the
 // first time it is asked for.
@@ -122,34 +135,91 @@ func (a *App) aiStore() *ai.Store {
 }
 
 // loadAI reads the chats from disk once, and picks the one shown: the
-// newest, or a fresh one when there is none.
+// newest, or a fresh one when there is none. The file can hold years of
+// output, so it is read on a goroutine: reading it on the UI thread
+// stopped every frame of the app until the disk and the decoder were
+// done, which on a slow disk or a large file is a freeze at the moment
+// the AI tab is opened. Until it is read the panel shows an empty chat.
 func (a *App) loadAI() {
-	if a.aiUI.loaded {
+	q := &a.aiUI
+	if q.loaded || q.loading {
 		return
 	}
-	a.aiUI.loaded = true
-	sessions, err := a.aiStore().Load()
-	if err != nil {
-		a.aiUI.saveErr = err
+	q.loading = true
+	// The chat the panel is on, if the user started or picked one before
+	// the read: reading must not take it away under a message being
+	// typed into it, so a chat with something in it is kept, and the
+	// placeholder this read draws is not.
+	mine := q.chat
+	// The placeholder of a read before this one is not a chat the user
+	// worked in, unless they typed into it: what they typed there stays.
+	if mine != nil && mine.Title == "" && len(mine.Messages) == 0 {
+		mine = nil
 	}
-	a.aiUI.sessions = sessions
-	if len(sessions) > 0 {
-		a.aiUI.chat = sessions[0]
-	} else {
-		a.aiUI.chat = ai.StartSession()
-		a.aiUI.sessions = []*ai.Session{a.aiUI.chat}
+	// The panel draws while the file is read: on the chat in use, or on
+	// a fresh one, and the chats read join the list around it below.
+	q.chat = mine
+	if q.chat == nil {
+		q.chat = aiLoading()
 	}
+	q.sessions = []*ai.Session{q.chat}
+	// What the panel drew before the read answered, in case the user
+	// typed into it: the chats read join the list around it.
+	drawn := q.chat
+	store := a.aiStore()
+	go func() {
+		sessions, err := store.Load()
+		a.post(func() {
+			q.loading = false
+			q.loaded = true
+			q.saveErr = err
+			if mine == nil {
+				mine = drawn
+			}
+			if mine != nil && mine.Title == "" && len(mine.Messages) == 0 {
+				mine = nil // nothing was typed into it
+			}
+			q.sessions = pruneAIChats(sessions, mine)
+			switch {
+			case mine != nil:
+				q.chat = mine
+				if !hasAIChat(q.sessions, mine) {
+					q.sessions = append([]*ai.Session{mine}, q.sessions...)
+				}
+			case len(q.sessions) > 0:
+				q.chat = q.sessions[0]
+			default:
+				q.chat = ai.StartSession()
+				q.sessions = []*ai.Session{q.chat}
+			}
+			a.redraw()
+		})
+	}()
+}
+
+// hasAIChat reports whether s is one of chats.
+func hasAIChat(chats []*ai.Session, s *ai.Session) bool {
+	for _, c := range chats {
+		if c == s {
+			return true
+		}
+	}
+	return false
 }
 
 // saveAI writes the chats to disk on a goroutine: the panel redraws
 // meanwhile and says so when it fails.
 func (a *App) saveAI() {
-	if a.aiUI.chat == nil {
+	q := &a.aiUI
+	if q.chat == nil {
 		return
 	}
-	sessions := append([]*ai.Session(nil), a.aiUI.sessions...)
+	// A chat the user opened and left without saying anything holds
+	// nothing worth keeping: dropping it here is what keeps the picker
+	// from filling with "New chat", "New chat (2)", "New chat (3)".
+	q.sessions = pruneAIChats(q.sessions, q.chat)
+	sessions := append([]*ai.Session(nil), q.sessions...)
 	store := a.aiStore()
-	a.plat.Post(func() {})
 	go func() {
 		err := store.Save(sessions)
 		a.post(func() {
@@ -159,19 +229,144 @@ func (a *App) saveAI() {
 	}()
 }
 
-// newAIChat shows an empty chat, keeping the one before in the list.
+// newAIChat shows an empty chat. The chat before is kept in the list,
+// unless it is empty too: pressing New chat again and again would
+// otherwise pile up empty chats in the picker.
 func (a *App) newAIChat() {
+	q := &a.aiUI
+	if q.chat != nil && len(q.chat.Messages) == 0 {
+		a.aiResetView()
+		a.redraw()
+		return
+	}
 	a.stopAI()
 	chat := ai.StartSession()
-	a.aiUI.chat = chat
-	a.aiUI.sessions = append([]*ai.Session{chat}, a.aiUI.sessions...)
-	a.aiUI.input = ""
-	a.aiUI.err = nil
-	a.aiUI.notice = ""
-	a.aiUI.stream = ""
-	a.aiUI.live = nil
-	a.aiUI.scroll.Y = 0
+	q.chat = chat
+	q.sessions = append([]*ai.Session{chat}, q.sessions...)
+	a.aiResetView()
 	a.saveAI()
+	a.redraw()
+}
+
+// aiResetView clears what belongs to the chat being left: what is typed,
+// the reply streaming in, the banners, and the messages unfolded there.
+func (a *App) aiResetView() {
+	q := &a.aiUI
+	q.input = ""
+	q.err = nil
+	q.notice = ""
+	q.stream = ""
+	q.live = nil
+	q.thinking = ""
+	q.streamHealth = ""
+	q.scroll.Y = 0
+	q.expanded = nil
+	q.renaming = false
+	q.renameText = ""
+	q.confirmDel = false
+}
+
+// aiSwitch shows s. The chat it leaves is saved; an empty one is
+// dropped by saveAI, since it holds nothing worth keeping.
+func (a *App) aiSwitch(s *ai.Session) {
+	q := &a.aiUI
+	if s == nil || s == q.chat {
+		return
+	}
+	a.stopAI()
+	q.chat = s
+	a.aiResetView()
+	a.saveAI()
+	a.redraw()
+}
+
+// deleteAIChat removes the chat shown and shows the newest one left, or
+// a fresh chat when that was the only one.
+func (a *App) deleteAIChat() {
+	q := &a.aiUI
+	if q.chat == nil || len(q.sessions) <= 1 {
+		return
+	}
+	a.stopAI()
+	left := make([]*ai.Session, 0, len(q.sessions)-1)
+	for _, s := range q.sessions {
+		if s != q.chat {
+			left = append(left, s)
+		}
+	}
+	q.sessions = left
+	q.chat = left[0]
+	a.aiResetView()
+	a.saveAI()
+	a.redraw()
+}
+
+// commitAIRename keeps the title typed in the rename field, if it says
+// anything; an empty field keeps the old one.
+func (a *App) commitAIRename() {
+	q := &a.aiUI
+	q.renaming = false
+	text := strings.TrimSpace(q.renameText)
+	q.renameText = ""
+	if q.chat != nil && text != "" && text != q.chat.Title {
+		q.chat.Title = strings.Join(strings.Fields(text), " ")
+		if r := []rune(q.chat.Title); len(r) > 80 {
+			q.chat.Title = string(r[:80]) + "…"
+		}
+		a.saveAI()
+	}
+	a.redraw()
+}
+
+// aiChatTitle is the chat's title, or untitled when it has none.
+func aiChatTitle(s *ai.Session, untitled string) string {
+	if s == nil {
+		return untitled
+	}
+	if t := strings.TrimSpace(s.Title); t != "" {
+		return t
+	}
+	return untitled
+}
+
+// aiChatLabels labels the chats for the picker: each title, numbered
+// when two share one, so that picking one picks the one clicked. by
+// finds the chat a label stands for.
+func aiChatLabels(sessions []*ai.Session, untitled string) ([]string, map[string]*ai.Session) {
+	labels := make([]string, 0, len(sessions))
+	by := make(map[string]*ai.Session, len(sessions))
+	for _, s := range sessions {
+		if s == nil {
+			continue
+		}
+		title := aiChatTitle(s, untitled)
+		label := title
+		for n := 2; ; n++ {
+			if _, taken := by[label]; !taken {
+				break
+			}
+			label = fmt.Sprintf("%s (%d)", title, n)
+		}
+		labels = append(labels, label)
+		by[label] = s
+	}
+	return labels, by
+}
+
+// pruneAIChats drops the chats with no messages, except cur: they hold
+// nothing worth keeping, and the picker would otherwise fill with
+// empty ones. Nothing is deleted from disk but at the next save.
+func pruneAIChats(sessions []*ai.Session, cur *ai.Session) []*ai.Session {
+	kept := make([]*ai.Session, 0, len(sessions))
+	for _, s := range sessions {
+		if s == cur || (s != nil && len(s.Messages) > 0) {
+			kept = append(kept, s)
+		}
+	}
+	if len(kept) == 0 {
+		return sessions
+	}
+	return kept
 }
 
 // stopAI cancels the request in flight, if any, and lets the chat be
@@ -415,12 +610,31 @@ func (a *App) sendAI() {
 // question is queued with a.post, which only feeds mygo's loop, so nothing
 // here waits for the UI thread to finish the frame it is running.
 func (a *App) aiAskConfirm(ctx context.Context, cmd string) bool {
+	q := &a.aiUI
 	answer := make(chan bool, 1)
 	posted := make(chan struct{})
+	// takeDown clears the banner, but only while it is this question's:
+	// a new one can have taken its place, and its answer is not ours to
+	// cancel.
+	takeDown := func() {
+		a.post(func() {
+			if q.answering == answer {
+				q.asking, q.answering = "", nil
+				a.redraw()
+			}
+		})
+	}
 	go func() {
 		a.post(func() {
-			a.aiUI.asking = cmd
-			a.aiUI.answering = answer
+			// The turn can have ended while the frame was drawn: then
+			// the question must not stay on the window, since nothing
+			// waits for its answer any more.
+			if ctx.Err() != nil {
+				close(posted)
+				return
+			}
+			q.asking = cmd
+			q.answering = answer
 			a.redraw()
 			close(posted)
 		})
@@ -437,12 +651,16 @@ func (a *App) aiAskConfirm(ctx context.Context, cmd string) bool {
 	case ok := <-answer:
 		return ok
 	case <-ctx.Done():
+		takeDown()
 		return false
 	case <-time.After(confirmWait):
 		// The window showed the question but nobody answered: the UI
 		// thread is wedged, or the banner was lost. Say so, rather than
-		// wait for an answer that cannot come.
+		// wait for an answer that cannot come — and take the banner
+		// down, whether the window drains frames again or not, so that
+		// no question is left that nothing answers.
 		a.AIDump("the confirmation dialog was never answered", os.Getenv("FINALLYSHELL_AI_LOG"))
+		takeDown()
 		return false
 	}
 }
@@ -550,7 +768,9 @@ func (a *App) aiEvent(chat *ai.Session, ev ai.Event) {
 			return
 		}
 		if last := chat.Last(); last != nil && last.Role == ai.RoleTool {
-			last.Content = ai.ToolOutput(strings.TrimPrefix(strings.SplitN(ev.Cmd, "\n", 2)[0], "$ "), ev.Output)
+			// What the conversation keeps is cut here, once: this message
+			// is what every later request carries.
+			last.Content = ai.ToolOutput(strings.TrimPrefix(strings.SplitN(ev.Cmd, "\n", 2)[0], "$ "), ai.ClipForHistory(ev.Output))
 		}
 	case ai.EventToolBlocked:
 		why := ev.Text
@@ -592,14 +812,92 @@ func (a *App) aiPanel(c *ui.Context) {
 	q := &a.aiUI
 	ui.Column(c.Key("ai-panel")).Grow(1).MinHeight(0).Children(func() {
 		a.aiHeader(c)
+		a.aiSessionsBar(c)
 		if q.asking != "" {
 			a.aiConfirmBanner(c)
+		}
+		if q.confirmDel {
+			a.aiDeleteBanner(c)
 		}
 		if q.err != nil || q.saveErr != nil {
 			a.aiErrorBanner(c)
 		}
 		a.aiTranscript(c)
 		a.aiComposer(c)
+	})
+}
+
+// aiSessionsBar is the chat picker: the chats by their titles, the chat
+// shown marked, and rename and delete beside it. It is a second row, not
+// the header's: the header keeps the provider and the model, which have
+// nothing to do with which chat is shown.
+func (a *App) aiSessionsBar(c *ui.Context) {
+	q := &a.aiUI
+	if q.renaming {
+		ui.Row(c.Key("ai-rename")).Gap(6).Padding(2, 8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icons.Get("pencil")).FontSize(12).Shrink(0).TextColor(theme.TextMuted)
+			field := ui.TextInput(c, &q.renameText).Grow(1).MinWidth(0).AutoFocus()
+			if field.Submitted() {
+				a.commitAIRename()
+			}
+			if ui.PrimaryButton(c, locales.Save()).Clicked() {
+				a.commitAIRename()
+			}
+			if ui.Button(c, locales.AiCancel()).Clicked() {
+				q.renaming = false
+				q.renameText = ""
+				a.redraw()
+			}
+		})
+		return
+	}
+	labels, by := aiChatLabels(q.sessions, locales.AiUntitled())
+	ui.Row(c.Key("ai-sessions")).Gap(6).Padding(2, 8).AlignItems(ui.Center).Children(func() {
+		picked := ""
+		if q.chat != nil {
+			for label, s := range by {
+				if s == q.chat {
+					picked = label
+					break
+				}
+			}
+		}
+		if len(labels) > 1 {
+			if ui.Combobox(c, &picked, labels).Grow(1).MinWidth(0).Changed() {
+				if s := by[picked]; s != nil {
+					a.aiSwitch(s)
+				}
+			}
+		} else {
+			ui.Text(c, picked).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(11).TextColor(theme.TextMuted)
+		}
+		if widgets.IconButton(c, "pencil", locales.AiRename()).Size(20, 20).Clicked() {
+			q.renaming = true
+			q.renameText = aiChatTitle(q.chat, locales.AiUntitled())
+			a.redraw()
+		}
+		if widgets.IconButton(c, "trash-2", locales.AiDelete()).Size(20, 20).Disabled(len(q.sessions) <= 1).Clicked() {
+			q.confirmDel = true
+			a.redraw()
+		}
+	})
+}
+
+// aiDeleteBanner asks again before a chat goes, since a click on the
+// trash icon is easy to make by accident and the chat cannot come back.
+func (a *App) aiDeleteBanner(c *ui.Context) {
+	q := &a.aiUI
+	ui.Row(c.Key("ai-delete")).Gap(8).Padding(4, 8).AlignItems(ui.Center).Background(theme.Danger).Children(func() {
+		ui.Icon(c, icons.Get("trash-2")).FontSize(13).Shrink(0)
+		ui.Text(c, fmt.Sprintf("%s「%s」?", locales.AiDeleteAsk(), aiChatTitle(q.chat, locales.AiUntitled()))).FontSize(12).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		if ui.PrimaryButton(c, locales.AiDelete()).Clicked() {
+			q.confirmDel = false
+			a.deleteAIChat()
+		}
+		if ui.Button(c, locales.AiCancel()).Clicked() {
+			q.confirmDel = false
+			a.redraw()
+		}
 	})
 }
 
@@ -670,21 +968,57 @@ func (a *App) aiErrorBanner(c *ui.Context) {
 	})
 }
 
+// What the transcript draws. The runner caps a command's output at
+// OutputLimit bytes, and one text node holding a megabyte is laid out by
+// the UI thread on every frame, so an answer that ran a few commands
+// would make each frame slower than the last. Old messages therefore
+// fold into one row, and the rest of a long message is drawn only once
+// it is asked for.
+const (
+	aiShowMessages = 60       // messages drawn; older ones fold away
+	aiShowBytes    = 16 << 10 // a message this long or shorter draws whole
+	aiShowHead     = 12 << 10 // bytes of its head when it folds
+	aiShowTail     = 2 << 10  // bytes of its tail when it folds
+)
+
+// aiCut cuts s at the first rune boundary at or after n bytes.
+func aiCut(s string, n int) (string, string) {
+	if n >= len(s) {
+		return s, ""
+	}
+	for i := range s {
+		if i >= n {
+			return s[:i], s[i:]
+		}
+	}
+	return s, ""
+}
+
 // aiTranscript is the conversation: the user's messages, the assistant's
 // replies and the commands it ran with their output.
 func (a *App) aiTranscript(c *ui.Context) {
 	q := &a.aiUI
 	msgs := q.panelMessages()
+	shown, hidden := msgs, 0
+	if len(msgs) > aiShowMessages {
+		hidden = len(msgs) - aiShowMessages
+		shown = msgs[hidden:]
+	}
 	ui.Scroll(c).Grow(1).MinHeight(0).Padding(6, 8).Gap(6).TrackScroll(&q.scroll).Children(func() {
 		if len(msgs) == 0 {
 			a.aiEmpty(c)
 			return
 		}
-		for i, m := range msgs {
+		if hidden > 0 {
+			ui.Row(c.Key("ai-older")).Padding(2, 4).Children(func() {
+				ui.Text(c, locales.AiOlder(hidden)).FontSize(11).TextColor(theme.TextMuted)
+			})
+		}
+		for i, m := range shown {
 			if m == nil || strings.TrimSpace(m.Content) == "" {
 				continue
 			}
-			a.aiMessage(c, i, m)
+			a.aiMessage(c, hidden+i, m)
 		}
 		if q.busy && q.live == nil && q.stream == "" {
 			ui.Row(c.Key("ai-thinking")).Gap(6).Padding(2, 4).AlignItems(ui.Center).Children(func() {
@@ -713,8 +1047,14 @@ func (a *App) aiEmpty(c *ui.Context) {
 	})
 }
 
-// aiMessage is one message: who said it, and what it says.
+// aiMessage is one message: who said it, and what it says. A message
+// longer than aiShowBytes draws folded, its head and its tail, and the
+// rest only once Show all is clicked: a text node the size of a
+// command's whole output is laid out again every frame, and folding it
+// keeps the frame short without hiding anything the user does not ask
+// for.
 func (a *App) aiMessage(c *ui.Context, i int, m *ai.Message) {
+	q := &a.aiUI
 	who, color := "", theme.TextMuted
 	switch m.Role {
 	case ai.RoleUser:
@@ -728,12 +1068,51 @@ func (a *App) aiMessage(c *ui.Context, i int, m *ai.Message) {
 		if who != "" {
 			ui.Text(c, who).FontSize(10).Bold().TextColor(color).SingleLine()
 		}
-		text := ui.Text(c, m.Content).FontSize(12).Selectable()
-		switch m.Role {
-		case ai.RoleTool:
-			text = text.Font("monospace").FontSize(11).TextColor(theme.TextMuted).Background(theme.Background)
-		case ai.RoleUser:
-			text = text.Padding(4, 8).Radius(6).Background(theme.Surface)
+		content := m.Content
+		open := q.expanded[i]
+		// What is drawn, and what is left out: the head alone while the
+		// message folds, the whole of it once Show all is clicked.
+		head, rest := content, ""
+		if !open && len(content) > aiShowBytes {
+			head, _ = aiCut(content, aiShowHead)
+			if aiShowTail > 0 {
+				_, rest = aiCut(content, len(content)-aiShowTail)
+			}
+		}
+		style := func(el ui.Element) ui.Element {
+			el = el.FontSize(12).Selectable()
+			switch m.Role {
+			case ai.RoleTool:
+				el = el.Font("monospace").FontSize(11).TextColor(theme.TextMuted).Background(theme.Background)
+			case ai.RoleUser:
+				el = el.Padding(4, 8).Radius(6).Background(theme.Surface)
+			}
+			return el
+		}
+		style(ui.Text(c, head))
+		if !open && len(content) > aiShowBytes {
+			kb := (len(content) - aiShowHead + 1023) / 1024
+			ui.Row(c.Key(fmt.Sprintf("ai-more-%d", i))).Gap(6).Padding(2, 4).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, locales.AiMore(kb)).FontSize(11).TextColor(theme.TextMuted)
+				if ui.Button(c, locales.AiShowAll()).Clicked() {
+					if q.expanded == nil {
+						q.expanded = map[int]bool{}
+					}
+					q.expanded[i] = true
+					a.redraw()
+				}
+			})
+		}
+		if rest != "" {
+			style(ui.Text(c, rest))
+		}
+		if open && len(content) > aiShowBytes {
+			ui.Row(c.Key(fmt.Sprintf("ai-less-%d", i))).Padding(2, 4).Children(func() {
+				if ui.Button(c, locales.AiCollapse()).Clicked() {
+					delete(q.expanded, i)
+					a.redraw()
+				}
+			})
 		}
 	})
 }
@@ -822,7 +1201,14 @@ func (a *App) aiOptionsPage(c *ui.Context) {
 				// field is a combobox over them: type to filter, or pick
 				// from the drop-down. Before that there is nothing to
 				// drop down, so it is a plain field.
-				if models := a.aiUI.models; len(models) > 0 {
+				// A list belongs to the provider it came from: after a
+				// switch, or a late answer for the one before, it would
+				// offer another provider's models.
+				models := a.aiUI.models
+				if a.aiUI.modelsFrom != s.AIProvider {
+					models = nil
+				}
+				if len(models) > 0 {
 					if ui.Combobox(c, &model, models).Placeholder(placeholder).Width(320).Changed() {
 						a.changeSettings(func() { s.AIModel = strings.TrimSpace(model) })
 					}
@@ -938,12 +1324,11 @@ func (a *App) aiKeyField(c *ui.Context) {
 	}
 
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		in := ui.TextInput(c, &q.keyInput).Password().Width(320).
+		// Enter saves, the way every other field on the page commits on
+		// Enter: one path, so that a submit is not saved twice.
+		ui.TextInput(c, &q.keyInput).Password().Width(320).
 			Placeholder(locales.OptionAIKey()).
 			OnSubmit(save)
-		if in.Submitted() {
-			save()
-		}
 		if ui.Button(c, locales.AiSaveKey()).Clicked() {
 			save()
 		}
@@ -1018,19 +1403,41 @@ func (a *App) fetchAIModels() {
 	})
 }
 
-// AIDump writes why, and every goroutine where it waits, to dump.log in
-// the app's logs folder, then shows the file. A turn that hangs writes no
-// crash log, so this is what a report of "it froze while the assistant was
+// dumpLimit is how large dump.log may grow before it is moved aside.
+const dumpLimit = 8 << 20
+
+// AIDump writes why, and every goroutine where it waits, to dump.log — in
+// dir when one is given, so that a test writes its own, or in the app's
+// logs folder — then shows the file. A turn that hangs writes no crash
+// log, so this is what a report of "it froze while the assistant was
 // answering" can be checked against. logPath is where tracef
 // (FINALLYSHELL_AI_LOG) writes, or "".
-func (a *App) AIDump(why, logPath string) {
+func (a *App) AIDump(why, logPath string, dir ...string) {
 	buf := make([]byte, 1<<20)
 	buf = buf[:runtime.Stack(buf, true)]
-	dir, err := mygo.App.Path(mygo.PathLogs)
-	if err != nil || dir == "" {
+	folder := ""
+	if len(dir) > 0 {
+		folder = dir[0]
+	}
+	if folder == "" {
+		if d, err := mygo.App.Path(mygo.PathLogs); err == nil {
+			folder = d
+		}
+	}
+	if folder == "" {
 		return
 	}
-	path := filepath.Join(dir, "dump.log")
+	path := filepath.Join(folder, "dump.log")
+	// A freeze writes about a megabyte, and a freeze that repeats would
+	// fill the disk: past the cap the file is moved aside once, and the
+	// one before it goes.
+	if st, err := os.Stat(path); err == nil && st.Size() > dumpLimit {
+		_ = os.Remove(path + ".old")
+		_ = os.Rename(path, path+".old")
+	}
+	if st, err := os.Stat(path); err == nil && st.Size() > dumpLimit {
+		return
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {
 		return
@@ -1070,15 +1477,33 @@ const (
 func (a *App) WatchMainThread() {
 	go func() {
 		var dumps atomic.Int64
+		var round atomic.Pointer[context.Context]
 		for {
-			ran := make(chan struct{})
+			ran := make(chan struct{}, 1)
 			start := time.Now()
+			// round is done when this round stops waiting: the probe
+			// goroutine above checks it before it tries to answer.
+			roundCtx, roundDone := context.WithCancel(context.Background())
+			round.Store(&roundCtx)
 			// RunOnMain, not Post: the probe redraws nothing, so a
-			// waiting app draws no frames it has no reason to draw.
+			// waiting app draws no frames it has no reason to draw. The
+			// channel is buffered and the send is not blocking, so the
+			// probe never waits for this goroutine, and this goroutine
+			// never waits for the thread: an unbuffered one would pile
+			// up a goroutine per stalled round, each waiting for a
+			// thread that may never run again.
 			go func() {
 				mygo.RunOnMain(func() {
 					dumps.Store(0)
-					close(ran)
+					// The round's timer is gone by the time the thread
+					// answers on the stalled path: this send then has to
+					// find the round over, or the goroutine stays here.
+					if c := round.Load(); c != nil && (*c).Err() == nil {
+						select {
+						case ran <- struct{}{}:
+						default:
+						}
+					}
 				})
 			}()
 			select {
@@ -1091,17 +1516,15 @@ func (a *App) WatchMainThread() {
 				// first stack was a caller already unwound and the wait
 				// is somewhere else now.
 				n := dumps.Add(1)
-				if n > maxStallDumps {
-					go func() { <-ran }()
-				} else {
+				if n <= maxStallDumps {
 					a.AIDump(fmt.Sprintf("the main thread has been wedged for over %s (dump %d of %d, stack of this goroutine at %s)",
 						time.Since(start).Round(time.Second), n, maxStallDumps,
 						time.Now().Format("15:04:05")), os.Getenv("FINALLYSHELL_AI_LOG"))
 					// Do not wait for the thread: the next round measures
 					// again, and the dump already names it.
-					go func() { <-ran }()
 				}
 			}
+			roundDone()
 			time.Sleep(mainProbeGap)
 		}
 	}()

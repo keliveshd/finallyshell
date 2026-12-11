@@ -98,17 +98,19 @@ func (c *googleClient) Stream(ctx context.Context, req Request) (<-chan StreamEv
 			for _, cand := range chunk.Candidates {
 				for _, part := range cand.Content.Parts {
 					if part.Text != "" {
-						events <- StreamEvent{Delta: part.Text}
+						if !send(ctx, events, StreamEvent{Delta: part.Text}) {
+							return true, nil
+						}
 					}
 				}
 			}
 			return false, nil
 		})
 		if err != nil {
-			events <- StreamEvent{Err: err}
+			send(ctx, events, StreamEvent{Err: err})
 			return
 		}
-		events <- StreamEvent{Done: true}
+		send(ctx, events, StreamEvent{Done: true})
 	}()
 	return events, nil
 }

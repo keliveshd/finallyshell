@@ -80,7 +80,9 @@ func (c *anthropicClient) Stream(ctx context.Context, req Request) (<-chan Strea
 			switch ev.Type {
 			case "content_block_delta":
 				if ev.Delta.Type == "text_delta" && ev.Delta.Text != "" {
-					events <- StreamEvent{Delta: ev.Delta.Text}
+					if !send(ctx, events, StreamEvent{Delta: ev.Delta.Text}) {
+						return true, nil
+					}
 				}
 			case "message_stop":
 				return true, nil
@@ -93,10 +95,10 @@ func (c *anthropicClient) Stream(ctx context.Context, req Request) (<-chan Strea
 			return false, nil
 		})
 		if err != nil {
-			events <- StreamEvent{Err: err}
+			send(ctx, events, StreamEvent{Err: err})
 			return
 		}
-		events <- StreamEvent{Done: true}
+		send(ctx, events, StreamEvent{Done: true})
 	}()
 	return events, nil
 }

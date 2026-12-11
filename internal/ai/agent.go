@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -98,6 +99,9 @@ type Agent struct {
 	// last is the health of the last stream this agent read, for a
 	// caller that has to explain a turn that came back empty.
 	last *StreamHealth
+	/// lastMu guards last: the turn writes it, and the panel reads it
+	/// while the turn is still running, to say what the stream did.
+	lastMu sync.Mutex
 }
 
 func (ag *Agent) maxTurns() int {
@@ -163,8 +167,11 @@ func (ag *Agent) stream(ctx context.Context, msgs []Message, turn int) (string, 
 	// never answers the POST at all is the case that looks most like a
 	// frozen window, and it is the one the socket timeout alone would
 	// hold open for minutes.
-	live, stop := idleGuard(ctx, streamIdle)
-	defer stop()
+	live, restart, stopGuard := idleGuard(ctx, streamIdle)
+	defer stopGuard()
+	// The request itself counts as progress: restart it once the POST is
+	// answered so the wait for the first token starts then.
+	_ = restart
 	// A turn that stops advancing for streamStall dumps the goroutines:
 	// the window is hung by then, and nothing else will say where.
 	var beats atomic.Int64
@@ -176,6 +183,7 @@ func (ag *Agent) stream(ctx context.Context, msgs []Message, turn int) (string, 
 		return fmt.Sprintf("ai: turn %d has taken no data for %s (model %s)", turn, d, ag.Model)
 	})()
 	tracef("turn %d: POST model=%s msgs=%d", turn, ag.Model, len(req.Messages))
+	restart()
 	events, err := ag.Client.Stream(live, req)
 	if err != nil {
 		tracef("turn %d: stream refused: %v", turn, err)
@@ -189,7 +197,14 @@ func (ag *Agent) stream(ctx context.Context, msgs []Message, turn int) (string, 
 	var b strings.Builder
 	for ev := range events {
 		if ev.Err != nil {
-			ag.last = &health
+			ag.setLast(health)
+			// A stream the guard cut, or a caller that stopped the turn,
+			// before any reply came is the case a user most needs put
+			// into words: "the provider went quiet", not a bare
+			// "context canceled".
+			if health.Bytes == 0 && health.Reasoning == 0 && live.Err() != nil {
+				return "", errStreamIdle{d: streamIdle}
+			}
 			return b.String(), ev.Err
 		}
 		if ev.Done {
@@ -199,6 +214,7 @@ func (ag *Agent) stream(ctx context.Context, msgs []Message, turn int) (string, 
 			tracef("turn %d: first delta after %s", turn, time.Since(start).Round(time.Millisecond))
 		}
 		beats.Add(1)
+		restart()
 		if ev.Reasoning != "" {
 			// Thinking is not the reply, but it is data: it keeps the
 			// turn alive and shows the model is working.
@@ -216,7 +232,7 @@ func (ag *Agent) stream(ctx context.Context, msgs []Message, turn int) (string, 
 	}
 	health.Elapsed = time.Since(start)
 	tracef("turn %d: stream ended: %s", turn, health)
-	ag.last = &health
+	ag.setLast(health)
 	if err := live.Err(); err != nil && health.Bytes == 0 {
 		return "", errStreamIdle{d: streamIdle}
 	}

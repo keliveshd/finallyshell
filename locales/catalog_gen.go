@@ -11753,3 +11753,93 @@ func OptionAINote() string { return In(i18n.Locale()).OptionAINote() }
 func (msgs Messages) OptionAINote() string {
 	return Catalog.Format(msgs.locale, "optionAINote", nil)
 }
+
+// AiUntitled says "New chat"
+// in the language the app shows.
+func AiUntitled() string { return In(i18n.Locale()).AiUntitled() }
+
+// AiUntitled says "New chat"
+// in the language of msgs.
+func (msgs Messages) AiUntitled() string {
+	return Catalog.Format(msgs.locale, "aiUntitled", nil)
+}
+
+// AiRename says "Rename chat"
+// in the language the app shows.
+func AiRename() string { return In(i18n.Locale()).AiRename() }
+
+// AiRename says "Rename chat"
+// in the language of msgs.
+func (msgs Messages) AiRename() string {
+	return Catalog.Format(msgs.locale, "aiRename", nil)
+}
+
+// AiRenameHint says "Chat title"
+// in the language the app shows.
+func AiRenameHint() string { return In(i18n.Locale()).AiRenameHint() }
+
+// AiRenameHint says "Chat title"
+// in the language of msgs.
+func (msgs Messages) AiRenameHint() string {
+	return Catalog.Format(msgs.locale, "aiRenameHint", nil)
+}
+
+// AiDelete says "Delete"
+// in the language the app shows.
+func AiDelete() string { return In(i18n.Locale()).AiDelete() }
+
+// AiDelete says "Delete"
+// in the language of msgs.
+func (msgs Messages) AiDelete() string {
+	return Catalog.Format(msgs.locale, "aiDelete", nil)
+}
+
+// AiDeleteAsk says "Delete this chat"
+// in the language the app shows.
+func AiDeleteAsk() string { return In(i18n.Locale()).AiDeleteAsk() }
+
+// AiDeleteAsk says "Delete this chat"
+// in the language of msgs.
+func (msgs Messages) AiDeleteAsk() string {
+	return Catalog.Format(msgs.locale, "aiDeleteAsk", nil)
+}
+
+// AiShowAll says "Show all"
+// in the language the app shows.
+func AiShowAll() string { return In(i18n.Locale()).AiShowAll() }
+
+// AiShowAll says "Show all"
+// in the language of msgs.
+func (msgs Messages) AiShowAll() string {
+	return Catalog.Format(msgs.locale, "aiShowAll", nil)
+}
+
+// AiCollapse says "Collapse"
+// in the language the app shows.
+func AiCollapse() string { return In(i18n.Locale()).AiCollapse() }
+
+// AiCollapse says "Collapse"
+// in the language of msgs.
+func (msgs Messages) AiCollapse() string {
+	return Catalog.Format(msgs.locale, "aiCollapse", nil)
+}
+
+// AiMore says "{kb, plural, one {# KB hidden} other {# KB hidden}}"
+// in the language the app shows.
+func AiMore(kb int) string { return In(i18n.Locale()).AiMore(kb) }
+
+// AiMore says "{kb, plural, one {# KB hidden} other {# KB hidden}}"
+// in the language of msgs.
+func (msgs Messages) AiMore(kb int) string {
+	return Catalog.Format(msgs.locale, "aiMore", map[string]any{"kb": kb})
+}
+
+// AiOlder says "{count, plural, one {1 earlier message folded} other {# earlier messages folded}}"
+// in the language the app shows.
+func AiOlder(count int) string { return In(i18n.Locale()).AiOlder(count) }
+
+// AiOlder says "{count, plural, one {1 earlier message folded} other {# earlier messages folded}}"
+// in the language of msgs.
+func (msgs Messages) AiOlder(count int) string {
+	return Catalog.Format(msgs.locale, "aiOlder", map[string]any{"count": count})
+}

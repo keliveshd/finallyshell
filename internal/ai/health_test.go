@@ -53,17 +53,18 @@ func TestStreamHealthCounts(t *testing.T) {
 	if ag.last == nil {
 		t.Fatal("no health was recorded")
 	}
-	if ag.last.Deltas != 2 || ag.last.Bytes != 5 {
-		t.Fatalf("health is %v", ag.last)
+	h := ag.Health()
+	if h.Deltas != 2 || h.Bytes != 5 {
+		t.Fatalf("health is %v", h)
 	}
-	if ag.last.Empty() {
+	if h.Empty() {
 		t.Fatal("a stream with text is reported empty")
 	}
 }
 
 // idleGuard cancels its context when nothing happens for the interval.
 func TestIdleGuardCancels(t *testing.T) {
-	ctx, stop := idleGuard(context.Background(), 50*time.Millisecond)
+	ctx, _, stop := idleGuard(context.Background(), 50*time.Millisecond)
 	defer stop()
 	start := time.Now()
 	select {
@@ -78,7 +79,7 @@ func TestIdleGuardCancels(t *testing.T) {
 
 // A turn that answers keeps its context alive: stop() disarms the guard.
 func TestIdleGuardStops(t *testing.T) {
-	ctx, stop := idleGuard(context.Background(), 60*time.Millisecond)
+	ctx, _, stop := idleGuard(context.Background(), 60*time.Millisecond)
 	stop()
 	select {
 	case <-ctx.Done():
@@ -104,7 +105,7 @@ func TestSilentStreamIsReleasedByCancel(t *testing.T) {
 	defer close(release)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	live, stop := idleGuard(ctx, 100*time.Millisecond)
+	live, _, stop := idleGuard(ctx, 100*time.Millisecond)
 	defer stop()
 
 	ag := &Agent{Client: NewOpenAIClient(srv.URL, "sk-test"), Model: "m"}
@@ -151,5 +152,27 @@ func TestSilentConnectIsCutOff(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the turn waited on a provider that never answered")
+	}
+}
+
+// reset pushes a guard's deadline out: a turn that keeps reading data is
+// not cut however long it takes in all.
+func TestIdleGuardReset(t *testing.T) {
+	ctx, reset, stop := idleGuard(context.Background(), 80*time.Millisecond)
+	defer stop()
+	for i := 0; i < 6; i++ {
+		time.Sleep(40 * time.Millisecond)
+		reset()
+		select {
+		case <-ctx.Done():
+			t.Fatalf("cancelled after %d resets: a steady stream was cut", i)
+		default:
+		}
+	}
+	// Once the resets stop, the guard still fires.
+	select {
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("the guard does not fire after the last reset")
 	}
 }

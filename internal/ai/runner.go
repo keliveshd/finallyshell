@@ -4,7 +4,9 @@ import (
 	"context"
 	"io"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -46,8 +48,11 @@ func (r *SSHRunner) Run(ctx context.Context, cmd string, onProgress func(string)
 		return "", err
 	}
 	// stderr joins stdout: a command's error message is what the model
-	// needs most.
-	sess.Stderr = nil
+	// needs most, and x/crypto/ssh sends it to io.Discard when Stderr is
+	// nil — a failing command would then read as one that printed
+	// nothing at all.
+	var errBuf stderrBuffer
+	sess.Stderr = &errBuf
 	if err := sess.Start(cmd); err != nil {
 		return "", err
 	}
@@ -80,10 +85,64 @@ func (r *SSHRunner) Run(ctx context.Context, cmd string, onProgress func(string)
 	if ctx.Err() != nil {
 		return b.String(), ctx.Err()
 	}
+	// The error text comes after: what the command printed, then what it
+	// said went wrong.
+	if e := errBuf.String(); e != "" {
+		b.WriteString(e)
+	}
 	if b.Len() >= OutputLimit {
 		b.WriteString("\n[output truncated]")
 	}
 	return b.String(), waitErr
+}
+
+// stderrBuffer collects a command's stderr, which x/crypto/ssh fills on
+// its own goroutine while the stdout loop runs.
+type stderrBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *stderrBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	room := OutputLimit - s.b.Len()
+	if room <= 0 {
+		return len(p), nil
+	}
+	if len(p) > room {
+		p = p[:room]
+	}
+	s.b.Write(p)
+	return len(p), nil
+}
+
+func (s *stderrBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.b.Len() == 0 {
+		return ""
+	}
+	return "\n[stderr]\n" + strings.TrimRight(s.b.String(), "\n")
+}
+
+// historyLimit is how much of one command's output is kept in the
+// conversation the next request sends. The transcript may show
+// OutputLimit, but a `cat` of a large file would otherwise put megabytes
+// into every later request: slow at best, refused with 413 at worst.
+const historyLimit = 256 << 10
+
+// ClipForHistory cuts a command's output to what the conversation keeps,
+// on a rune boundary, and says it did.
+func ClipForHistory(s string) string {
+	if len(s) <= historyLimit {
+		return s
+	}
+	cut := historyLimit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "\n[output truncated for the conversation]"
 }
 
 // ToolOutput is a command and what it printed, as the chat shows it.
